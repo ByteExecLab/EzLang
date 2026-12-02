@@ -15,8 +15,8 @@ The intended flow is:
 6. Initialize once
 7. Call words repeatedly
 
-Each `EzRuntime` gets its own global environment by default.
-If a host wants shared global state, it can explicitly install the same `EzEnvironment` into multiple runtimes before initialization.
+Each `EzRuntime` gets its own host/root environment and one environment per resolved module by default. Module environments chain to the host environment through `EzEnvironment::parent`.
+If a host wants shared global state, it can explicitly install the same host `EzEnvironment` into multiple runtimes before initialization.
 
 In the current API, prefer `EzRuntime` methods first.
 Use `rawInterpreter()` only when you need lower-level access that has not been promoted yet.
@@ -33,6 +33,8 @@ struct EzCompiledProgram {
     std::string source;
     std::vector<Token> tokens;
     std::vector<EzLoadedModule> modules;
+    std::vector<EzModuleLink> moduleImports;
+    std::vector<EzModuleExport> moduleExports;
 };
 ```
 
@@ -42,6 +44,8 @@ This is the result of `EzEngine::compile(...)`.
 - `source`: the root module source text
 - `tokens`: the tokenized and block-validated program, in include order, with every included module body emitted once
 - `modules`: every resolved module (root included), each with its name and source
+- `moduleImports`: resolved dependency edges, including selective-import name lists
+- `moduleExports`: explicit export lists for modules that declare them
 
 Each token carries a `module` field, so a single flattened token stream still points every
 token at the file it came from.
@@ -129,12 +133,14 @@ struct EzEnvironment {
 
 Current behavior:
 
-- each `EzRuntime` owns one global environment by default
-- `var` and `const` create bindings in that environment, storing the value on the stack as the initial value (`0 var x` is `0 ! x`)
-- `@name` reads through the environment chain
-- `value ! name` updates an existing binding through the environment chain
-- `setGlobal(...)` from the host writes into the runtime's current environment
-- `parent` exists as groundwork for future environment chaining/module design
+- each runtime has a host/root environment and one distinct environment per module
+- each module environment's `parent` is the shared host environment
+- `var` and `const` create bindings in the executing module's environment, storing the value on the stack as the initial value (`0 var x` is `0 ! x`)
+- `@name` reads the current module's own bindings, its host parent, and visible imports
+- `value ! name` updates an existing visible binding, respecting `const`
+- `setGlobal(...)` creates host/root bindings and updates existing visible root-module bindings
+- `moduleEnvironment(...)` accesses one module's own binding container
+- words execute in their defining module's environment, not the caller's environment
 
 ## Errors
 
@@ -347,6 +353,12 @@ public:
     [[nodiscard]] StackValue getGlobal(const std::string& name) const;
     void setGlobal(const std::string& name, const StackValue& value, bool isConst = false);
     [[nodiscard]] EzEnvironmentPtr globalEnvironment() const;
+    [[nodiscard]] EzEnvironmentPtr moduleEnvironment(const std::string& moduleName) const;
+    [[nodiscard]] bool hasWordInModule(const std::string& moduleName, const std::string& name) const;
+    std::vector<StackValue> callWordInModule(const std::string& moduleName, const std::string& name,
+                                             const std::vector<StackValue>& args = {});
+    EzCallResult pcallWordInModule(const std::string& moduleName, const std::string& name,
+                                   const std::vector<StackValue>& args = {});
     void setGlobalEnvironment(EzEnvironmentPtr env);
 
     Interpreter& rawInterpreter();
@@ -486,6 +498,18 @@ Behavior:
 - allows intentional global sharing across runtimes when the same `EzEnvironmentPtr` is reused
 - initializes `env->table` if needed
 
+#### `moduleEnvironment(...)`
+
+Returns the named module's own environment, or `nullptr` if that module was not resolved. Its `parent` is the shared host environment. This is useful for inspecting private module state without making it visible to script imports.
+
+#### `hasWordInModule(...)`
+
+Checks a word in one exact module. Like `hasWord(...)`, returns `false` before initialization.
+
+#### `callWordInModule(...)` / `pcallWordInModule(...)`
+
+Calls a word by exact defining module and name. This disambiguates same-named words in different modules; it does not bypass script export checks for script-side imports. The protected form returns an `EzCallResult`.
+
 #### `rawInterpreter()`
 
 Advanced escape hatch for direct access to the underlying interpreter.
@@ -621,12 +645,16 @@ using EzImportResolver =
 struct EzModuleImport {
     size_t line = 0;
     size_t moduleIndex = 0;
+    std::string importPath;
+    std::vector<std::string> importedNames;
 };
 
 struct EzModuleNode {
     std::string moduleName;
     std::string source;
     std::vector<EzModuleImport> imports;
+    size_t exportLine = 0;
+    std::vector<std::string> exports;
 };
 
 struct EzModuleGraph {
@@ -656,6 +684,16 @@ Rules:
 - a resolver that throws surfaces as a load error at compile time
 - `resolveModuleGraph` returns the whole graph, so hosts can inspect the module set;
   `EzEngine::compile(...)` uses it to build `EzCompiledProgram`
+
+Visibility rules:
+
+- every module has a separate `EzEnvironment` chained to the shared host/root environment
+- plain `#"path"` includes preserve everything-visible behavior, including transitive dependencies
+- `export { name, ... }` restricts script-visible words and globals to the listed names
+- `import { name, ... } from "path"` exposes only the selected exported names and does not re-export transitive dependencies
+- a module's own definitions take precedence over imports; a word always executes in its defining module
+- native words remain host-global and available to every module
+- directives occupy one line
 
 Current CLI behavior:
 
@@ -728,8 +766,7 @@ These APIs are usable now, but still evolving.
 
 Areas likely to expand next:
 
-- per-module environments (modules currently share the runtime global environment)
-- clearer module-environment API
-- environment chaining and module environments on top of `EzEnvironment`
+- qualified module access and richer module tooling
+- VM parity for module environments and explicit imports/exports
 - better userdata convenience wrappers
 - stronger VM parity for the embedding path

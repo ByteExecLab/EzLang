@@ -12,7 +12,23 @@ namespace {
     struct IncludeDirective {
         size_t line = 0;
         std::string importPath;
+        std::vector<std::string> importedNames;
     };
+
+    std::vector<std::string> parseImportedNames(const std::string& text) {
+        std::vector<std::string> names;
+        std::istringstream input(text);
+        std::string name;
+        while (std::getline(input, name, ',')) {
+            const auto first = name.find_first_not_of(" \t");
+            if (first == std::string::npos) {
+                continue;
+            }
+            const auto last = name.find_last_not_of(" \t");
+            names.push_back(name.substr(first, last - first + 1));
+        }
+        return names;
+    }
 
     [[noreturn]] void throwLoadError(const std::string& message, const std::string& module, size_t line = 0, size_t column = 0, const std::string& snippet = {}) {
         throw EzException(EzError{
@@ -34,7 +50,7 @@ namespace {
         return out.str();
     }
 
-    std::vector<IncludeDirective> parseIncludeDirectives(const EzLoadedModule& module) {
+    std::vector<IncludeDirective> parseIncludeDirectives(EzModuleNode& module) {
         std::vector<IncludeDirective> directives;
 
         std::istringstream input(module.source);
@@ -47,7 +63,38 @@ namespace {
             std::string trimmed = line;
             trimmed.erase(0, trimmed.find_first_not_of(" \t"));
 
-            if (trimmed.empty() || trimmed[0] != '#') {
+            if (trimmed.empty() || (trimmed[0] != '#' && trimmed.rfind("import", 0) != 0 && trimmed.rfind("export", 0) != 0)) {
+                continue;
+            }
+
+            std::vector<std::string> importedNames;
+            if (trimmed.rfind("export", 0) == 0 && (trimmed.size() == 6 || trimmed[6] == ' ' || trimmed[6] == '\t' || trimmed[6] == '{')) {
+                const auto open = trimmed.find('{');
+                const auto close = trimmed.find('}', open == std::string::npos ? 0 : open + 1);
+                if (module.exportLine != 0 || open == std::string::npos || close == std::string::npos) {
+                    throwLoadError("Malformed or duplicate export directive; expected export { name, ... }", module.moduleName, lineNumber, 1, "    " + line + "\n    ^\n");
+                }
+                module.exports = parseImportedNames(trimmed.substr(open + 1, close - open - 1));
+                module.exportLine = lineNumber;
+                if (module.exports.empty()) {
+                    throwLoadError("Export directive must name at least one binding", module.moduleName, lineNumber, 1, "    " + line + "\n    ^\n");
+                }
+                continue;
+            }
+            if (trimmed.rfind("import", 0) == 0 && (trimmed.size() == 6 || trimmed[6] == ' ' || trimmed[6] == '\t' || trimmed[6] == '{')) {
+                const auto open = trimmed.find('{');
+                const auto close = trimmed.find('}', open == std::string::npos ? 0 : open + 1);
+                if (open == std::string::npos || close == std::string::npos || trimmed.find("from", close + 1) == std::string::npos) {
+                    throwLoadError("Malformed import directive; expected import { name, ... } from \"module\"", module.moduleName, lineNumber, 1, "    " + line + "\n    ^\n");
+                }
+                importedNames = parseImportedNames(trimmed.substr(open + 1, close - open - 1));
+                if (importedNames.empty()) {
+                    throwLoadError("Import directive must name at least one binding", module.moduleName, lineNumber, 1, "    " + line + "\n    ^\n");
+                }
+                trimmed = trimmed.substr(close + 1);
+                const auto from = trimmed.find("from");
+                trimmed = trimmed.substr(from + 4);
+            } else if (trimmed.empty() || trimmed[0] != '#') {
                 continue;
             }
 
@@ -68,7 +115,8 @@ namespace {
 
             directives.push_back(IncludeDirective{
                 .line = lineNumber,
-                .importPath = trimmed.substr(firstQuote + 1, secondQuote - firstQuote - 1)
+                .importPath = trimmed.substr(firstQuote + 1, secondQuote - firstQuote - 1),
+                .importedNames = std::move(importedNames)
             });
         }
 
@@ -96,10 +144,12 @@ namespace {
             m_graph.modules.push_back(EzModuleNode{
                 .moduleName = module.moduleName,
                 .source = module.source,
-                .imports = {}
+                .imports = {},
+                .exportLine = 0,
+                .exports = {}
             });
 
-            for (const auto& directive : parseIncludeDirectives(module)) {
+            for (const auto& directive : parseIncludeDirectives(m_graph.modules[moduleIndex])) {
                 if (!m_resolver) {
                     throwLoadError(
                         "No import resolver configured for include: " + directive.importPath,
@@ -124,7 +174,9 @@ namespace {
                 const size_t importedIndex = addModule(imported);
                 m_graph.modules[moduleIndex].imports.push_back(EzModuleImport{
                     .line = directive.line,
-                    .moduleIndex = importedIndex
+                    .moduleIndex = importedIndex,
+                    .importPath = directive.importPath,
+                    .importedNames = directive.importedNames
                 });
             }
 

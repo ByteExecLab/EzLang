@@ -61,8 +61,8 @@ For a minimal embedding example, see [examples/embed_basic.cpp](/examples/embed_
 - userdata
 
 ### Variables
-- per-runtime global environment with `var` and `const`
-- `value var name` declares the global and stores `value` in it, so `0 var x` is the same as `0 ! x`
+- per-module environments, each chained to a shared host/root environment
+- `value var name` declares a module-local global and stores `value` in it, so `0 var x` is the same as `0 ! x`
 - explicit global load with `@name`
 - explicit global store with `value ! name`
 - frame-local `let name`
@@ -127,8 +127,8 @@ Notes:
 - locals are scoped to the current call frame
 - nested word calls do not automatically see caller locals
 - globals remain explicit through `@name` and `! name`
-- each `EzRuntime` gets its own global environment by default
-- hosts can intentionally share globals across runtimes with `setGlobalEnvironment(...)`
+- each `EzRuntime` gets its own host environment and separate module environments by default
+- hosts can intentionally share the host/root environment across runtimes with `setGlobalEnvironment(...)`
 
 ---
 
@@ -279,10 +279,13 @@ auto protectedCall = runtime.pcallWord("tick");
 
 Exceeding a limit produces a normal runtime error through `pcallInitialize(...)` or `pcallWord(...)`, so runaway scripts reach a deterministic failure instead of growing without bound.
 
-### Global Environments
+### Global and Module Environments
 
-Each `EzRuntime` owns its own global environment by default.
-That means two runtimes created from the same compiled program do not share globals unless the host chooses to share them.
+Each `EzRuntime` owns a host/root environment and one environment per resolved module by default.
+Each module environment chains to the host environment through `EzEnvironment::parent`.
+That means two runtimes created from the same compiled program do not share globals unless the host chooses to share the host environment.
+
+`setGlobal(...)`, `getGlobal(...)`, `globalEnvironment()`, and `setGlobalEnvironment(...)` operate on the host environment. Existing root-module bindings are still found and updated by `getGlobal(...)` and `setGlobal(...)` for compatibility. `moduleEnvironment(name)` provides direct access to a specific module's own bindings.
 
 Typical default behavior:
 
@@ -364,6 +367,40 @@ compiling an include with no resolver configured fails with a load error naming 
 
 This keeps embedding safe and host-controlled instead of forcing direct disk access.
 
+### Module Scope, Exports, and Selective Imports
+
+Every module gets its own `EzEnvironment`, with the shared host environment as its parent. A word executes in the environment of the module that defined it, not the caller's module. Same-named words and globals therefore remain independent.
+
+A plain `#"path"` include retains the original visibility behavior: all words and module globals in the included dependency chain are visible to the including module. Its own definitions take precedence over imported names. Host-provided native words are visible in every module.
+
+Add an `export` directive to make visibility explicit. Once present, only the listed words and globals can be imported:
+
+```ezlang
+export { square, version }
+
+3 var version
+word square 1
+    dup *
+end
+```
+
+Use a selective import to expose only chosen exported names:
+
+```ezlang
+import { square } from "std/std_math.ez"
+5 square print
+```
+
+Names omitted by `export` or by a selective `import` produce normal unknown-word or undefined-global errors. Directives occupy one source line. A selective import exposes only that module's listed bindings; it does not re-export the dependency's own imports.
+
+Hosts can inspect module state and call same-named words unambiguously:
+
+```cpp
+auto env = runtime.moduleEnvironment("std/std_math.ez");
+auto value = runtime.callWordInModule("plugin.ez", "update", { StackValue{1} });
+auto result = runtime.pcallWordInModule("plugin.ez", "tick");
+```
+
 ---
 
 ## Building
@@ -421,7 +458,7 @@ VM path:
 - stronger tests for `EzRuntime`, `pcallWord`, and runtime limits
 - more table helpers
 - better userdata ergonomics
-- module environment design
+- qualified module access and richer module tooling
 
 ### Mid Term
 - lexical locals and better call-frame semantics

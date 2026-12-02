@@ -353,7 +353,8 @@ int main() {
             {"twice.ez", R"(#"leaf.ez"
 #"leaf.ez"
 )"},
-            {"leaf.ez", R"(1 @leaf-count + ! leaf-count
+            {"leaf.ez", R"(0 var leaf-count
+1 @leaf-count + ! leaf-count
 word leaf-value 0
     7
 end
@@ -386,8 +387,8 @@ word right-value 0
     20
 end
 )"},
-            {"common.ez", R"(1 @shared + ! shared
-1 @include-count + ! include-count
+            {"common.ez", R"(0 var common-runs
+1 @common-runs + ! common-runs
 word common-value 0
     100
 end
@@ -421,7 +422,7 @@ end
 #"left.ez"
 #"right.ez"
 word readShared 0
-    @shared
+    @common-runs
 end
 word readCommon 0
     common-value
@@ -435,7 +436,22 @@ end
 
         EzRuntime diamondRuntime = moduleEngine.createRuntime(diamondProgram);
         const EzCallResult diamondInit = diamondRuntime.pcallInitialize();
-        require(diamondInit.ok, "diamond include program should initialize");
+        require(diamondInit.ok, "diamond include program should initialize: " +
+                (diamondInit.error ? diamondInit.error->message + " at " + diamondInit.error->location.module + ":" + std::to_string(diamondInit.error->location.line) : "no error"));
+        if (diamondInit.error) {
+            std::cerr << "diamond init: " << diamondInit.error->message << " @"
+                      << diamondInit.error->location.module << ":" << diamondInit.error->location.line << "\n";
+        }
+        const auto diamondRead = diamondRuntime.pcallWord("readShared");
+        if (diamondRead.error) {
+            std::cerr << "diamond read: " << diamondRead.error->message << " @"
+                      << diamondRead.error->location.module << ":" << diamondRead.error->location.line << "\n";
+            std::cerr << "diamond links:";
+            for (const auto& link : diamondProgram.moduleImports) {
+                std::cerr << " " << link.fromModule << "->" << link.toModule;
+            }
+            std::cerr << "\n";
+        }
         require(requireInt(diamondRuntime.callWord("readShared").at(0), "include-once shared value") == 1,
                 "a diamond include should execute the shared module body once");
         require(requireInt(diamondRuntime.callWord("readCommon").at(0), "shared module word") == 100,
@@ -511,15 +527,13 @@ end
             // The shared module body is the only writer of include-count, so a
             // second execution would make it 2 instead of 1.
             const EzCompiledProgram includeOnceProgram = moduleEngine.compile(R"(
-0 var shared
-0 var include-count
 #"left.ez"
 #"right.ez"
 word readIncludeCount 0
-    @include-count
+    @common-runs
 end
 word readSharedFromModules 0
-    @shared
+    @common-runs
 end
 )", "include-once-root.ez");
 
@@ -537,13 +551,12 @@ end
                     "duplicate top-level side effects should run once per module");
             require(requireInt(includeOnceRuntime.callWord("readSharedFromModules").at(0), "include-once shared") == 1,
                     "a shared include should run its top-level side effects once");
-            require(requireInt(includeOnceRuntime.getGlobal("include-count"), "include-once host count") == 1,
-                    "a shared include should only bump include-count once");
+            require(requireInt(includeOnceRuntime.callWord("readSharedFromModules").at(0), "include-once host count") == 1,
+                    "a shared include should only bump common-runs once");
         }
 
         {
             const EzCompiledProgram repeatProgram = repeatEngine.compile(R"(
-0 var leaf-count
 #"twice.ez"
 #"leaf.ez"
 word readLeafCount 0
@@ -705,6 +718,83 @@ end
                     e.error().message.find("recursive include") != std::string::npos;
             }
             require(selfIncludeFailed, "a module that includes itself should fail to load");
+        }
+
+        {
+            const std::unordered_map<std::string, std::string> scopedSources = {
+                {"left-scope.ez", R"(export { value, score }
+11 var score
+word value 0
+    @score
+end
+)"},
+                {"right-scope.ez", R"(export { value, score }
+22 var score
+word value 0
+    @score
+end
+word hidden-word 0
+    999
+end
+33 var hidden-global
+)"}
+            };
+            const EzImportResolver scopedResolver = [&scopedSources](const std::string&, const std::string& path) {
+                return EzLoadedModule{.moduleName = path, .source = scopedSources.at(path)};
+            };
+            EzEngine scopedEngine(EzEngineConfig{.nativeRegistrars = {}, .importResolver = scopedResolver});
+            const auto scopedProgram = scopedEngine.compile(R"(#"left-scope.ez"
+#"right-scope.ez"
+word left-result 0
+    value
+end
+word left-read 0
+    value
+end
+word private-read 0
+    hidden-word
+end
+word private-global-read 0
+    @hidden-global
+end
+)", "scope-root.ez");
+            EzRuntime scopedRuntime = scopedEngine.createRuntime(scopedProgram);
+            require(scopedRuntime.pcallInitialize().ok, "same-named module words should initialize");
+            require(requireInt(scopedRuntime.callWord("left-result").at(0), "same-named root word") == 11,
+                    "a module's own word must win over an imported same-named word");
+            require(requireInt(scopedRuntime.callWord("left-read").at(0), "same-named imported word") == 11,
+                    "imports must preserve module identity instead of overwriting a word");
+            require(requireInt(scopedRuntime.callWordInModule("left-scope.ez", "value").at(0), "explicit left word") == 11 &&
+                    requireInt(scopedRuntime.callWordInModule("right-scope.ez", "value").at(0), "explicit right word") == 22,
+                    "host calls must be able to select same-named words by module");
+            const auto privateRead = scopedRuntime.pcallWord("private-read");
+            require(!privateRead.ok && privateRead.error->message.find("Unknown word 'hidden-word'") != std::string::npos,
+                    "an unexported word must not be visible through an import");
+            const auto privateGlobalRead = scopedRuntime.pcallWord("private-global-read");
+            require(!privateGlobalRead.ok && privateGlobalRead.error->message.find("Undefined variable 'hidden-global'") != std::string::npos,
+                    "an unexported global must not be visible through an import");
+            const auto leftEnv = scopedRuntime.rawInterpreter().moduleEnvironment("left-scope.ez");
+            const auto rightEnv = scopedRuntime.rawInterpreter().moduleEnvironment("right-scope.ez");
+            require(leftEnv && rightEnv && leftEnv != rightEnv && leftEnv->parent == rightEnv->parent,
+                    "each module must have a separate environment chained to the shared host parent");
+            require(requireInt(*leftEnv->table->entries.at(EzTableKey{"score"}), "left module score") == 11 &&
+                    requireInt(*rightEnv->table->entries.at(EzTableKey{"score"}), "right module score") == 22,
+                    "same-named globals must remain module-local");
+
+            const auto selectiveProgram = scopedEngine.compile(R"(import { score } from "left-scope.ez"
+word imported-score 0
+    @score
+end
+word not-imported 0
+    value
+end
+)", "selective-root.ez");
+            EzRuntime selectiveRuntime = scopedEngine.createRuntime(selectiveProgram);
+            require(selectiveRuntime.pcallInitialize().ok, "selective imports should initialize");
+            require(requireInt(selectiveRuntime.callWord("imported-score").at(0), "selected global") == 11,
+                    "an explicitly imported exported global should be visible");
+            require(!selectiveRuntime.pcallWord("not-imported").ok,
+                    "a name omitted from an explicit import must not be visible");
         }
 
         std::cout << "embed smoke ok\n";

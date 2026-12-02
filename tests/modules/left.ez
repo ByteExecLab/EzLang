@@ -1,0 +1,7 @@
+export { value, score }
+
+11 var score
+
+word value 0
+    @score
+end

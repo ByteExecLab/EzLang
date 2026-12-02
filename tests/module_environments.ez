@@ -1,0 +1,14 @@
+; Same-named words and globals stay in their defining module.
+import { value } from "modules/left.ez"
+import { score } from "modules/right.ez"
+
+value print
+@score print
+
+word private-word-read 0
+    hidden-word
+end
+
+word private-global-read 0
+    @hidden-global
+end

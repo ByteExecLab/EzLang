@@ -20,6 +20,8 @@ struct EzCompiledProgram {
     std::string source;
     std::vector<Token> tokens;
     std::vector<EzLoadedModule> modules;
+    std::vector<EzModuleLink> moduleImports;
+    std::vector<EzModuleExport> moduleExports;
 };
 
 using EzNativeRegistrar = std::function<void(Interpreter&)>;

@@ -20,12 +20,28 @@ using EzImportResolver = std::function<EzLoadedModule(const std::string& fromMod
 struct EzModuleImport {
     size_t line = 0;
     size_t moduleIndex = 0;
+    std::string importPath;
+    std::vector<std::string> importedNames;
+};
+
+struct EzModuleLink {
+    std::string fromModule;
+    std::string importPath;
+    std::string toModule;
+    std::vector<std::string> importedNames;
 };
 
 struct EzModuleNode {
     std::string moduleName;
     std::string source;
     std::vector<EzModuleImport> imports;
+    size_t exportLine = 0;
+    std::vector<std::string> exports;
+};
+
+struct EzModuleExport {
+    std::string moduleName;
+    std::vector<std::string> names;
 };
 
 struct EzModuleGraph {

@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <algorithm>
 #include <limits>
@@ -113,6 +114,13 @@ struct BlockFrame {
 struct WordDef {
     std::vector<Token> body;
     int arity = 0; // Number of stack arguments required
+    std::string moduleName;
+};
+
+struct EzModuleVisibility {
+    std::vector<EzModuleLink> imports;
+    std::vector<EzModuleExport> exports;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_set<std::string>>> importedNames;
 };
 
 struct NativeWord {
@@ -146,7 +154,8 @@ public:
                          std::string source,
                          std::string moduleName = "<memory>",
                          EzEnvironmentPtr globalEnv = std::make_shared<EzEnvironment>(),
-                         const std::vector<EzLoadedModule>& modules = {});
+                         const std::vector<EzLoadedModule>& modules = {},
+                         EzModuleVisibility visibility = {});
 
     /**
      *
@@ -224,11 +233,18 @@ public:
 
     bool hasWord(const std::string& name) const;
     std::vector<StackValue> callWord(const std::string& name, const std::vector<StackValue>& args = {});
+    std::vector<StackValue> callWordFrom(const std::string& moduleName, const std::string& name,
+                                         const std::vector<StackValue>& args);
     bool hasGlobal(const std::string& name) const;
     StackValue getGlobal(const std::string& name) const;
     void setGlobal(const std::string& name, const StackValue& value, bool isConst = false);
     void setGlobalEnvironment(EzEnvironmentPtr env);
     [[nodiscard]] EzEnvironmentPtr globalEnvironment() const;
+    [[nodiscard]] EzEnvironmentPtr moduleEnvironment(const std::string& moduleName) const;
+    [[nodiscard]] std::unordered_map<std::string, EzEnvironmentPtr> moduleEnvironments() const;
+    [[nodiscard]] bool hasWordInModule(const std::string& moduleName, const std::string& name) const;
+    std::vector<StackValue> callWordInModule(const std::string& moduleName, const std::string& name,
+                                             const std::vector<StackValue>& args = {});
     void pushUserData(std::shared_ptr<void> handle, std::string typeName);
 
     template <typename T>
@@ -317,6 +333,18 @@ private:
      *   and WHILE/DO/END.
      */
     ControlSignal executeBlock(const std::vector<Token>& block);
+    [[nodiscard]] const std::string& currentModuleName() const;
+    [[nodiscard]] EzEnvironmentPtr currentModuleEnvironment() const;
+    [[nodiscard]] const WordDef* findVisibleWord(const std::string& moduleName, const std::string& name) const;
+    void findVisibleWords(const std::string& moduleName, const std::string& name,
+                          std::unordered_set<std::string>& visited,
+                          std::vector<const WordDef*>& results) const;
+    [[nodiscard]] bool isBindingVisible(const std::string& fromModule, const std::string& toModule, const std::string& name) const;
+    [[nodiscard]] EzEnvironmentPtr findVisibleEnvironment(const std::string& moduleName, const std::string& name) const;
+    void findVisibleEnvironments(const std::string& moduleName, const std::string& name,
+                                 std::unordered_set<std::string>& visited,
+                                 std::vector<EzEnvironmentPtr>& results) const;
+    [[nodiscard]] StackValue getVisibleGlobal(const std::string& name) const;
 
     /**
      * @brief Evaluates the truthiness of a StackValue according to EzLang rules.
@@ -2124,6 +2152,12 @@ private:
     std::string m_moduleName;
     std::unordered_map<std::string, std::string> m_moduleSources;
     EzEnvironmentPtr m_globalEnv;
+    EzEnvironmentPtr m_hostEnv;
+    std::unordered_map<std::string, EzEnvironmentPtr> m_moduleEnvironments;
+    std::string m_currentModuleName;
+    std::unordered_map<std::string, std::vector<EzModuleLink>> m_moduleImports;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_set<std::string>>> m_importedNames;
+    std::unordered_map<std::string, std::unordered_set<std::string>> m_moduleExports;
 
     // Call stack frames
     std::vector<Frame> m_frames;

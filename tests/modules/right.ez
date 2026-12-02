@@ -1,0 +1,13 @@
+export { value, score }
+
+22 var score
+
+word value 0
+    @score
+end
+
+word hidden-word 0
+    999
+end
+
+33 var hidden-global

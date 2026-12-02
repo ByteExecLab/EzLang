@@ -22,7 +22,8 @@ EzRuntime::EzRuntime(const EzCompiledProgram& program,
                      EzRuntimeLimits limits)
     : m_program(program),
       m_globalEnv(std::make_shared<EzEnvironment>()),
-      m_interpreter(m_program.tokens, Stack{}, m_program.source, m_program.moduleName, m_globalEnv, m_program.modules),
+      m_interpreter(m_program.tokens, Stack{}, m_program.source, m_program.moduleName, m_globalEnv, m_program.modules,
+                    EzModuleVisibility{.imports = m_program.moduleImports, .exports = m_program.moduleExports}),
       m_limits(std::move(limits)) {
     for (const auto& registrar : registrars) {
         registrar(m_interpreter);
@@ -130,6 +131,36 @@ void EzRuntime::setGlobal(const std::string& name, const StackValue& value, cons
 
 EzEnvironmentPtr EzRuntime::globalEnvironment() const {
     return m_globalEnv;
+}
+
+EzEnvironmentPtr EzRuntime::moduleEnvironment(const std::string& moduleName) const {
+    return m_interpreter.moduleEnvironment(moduleName);
+}
+
+bool EzRuntime::hasWordInModule(const std::string& moduleName, const std::string& name) const {
+    return m_initialized && m_interpreter.hasWordInModule(moduleName, name);
+}
+
+std::vector<StackValue> EzRuntime::callWordInModule(const std::string& moduleName,
+                                                    const std::string& name,
+                                                    const std::vector<StackValue>& args) {
+    if (!m_initialized) {
+        initialize();
+    }
+    prepareExecution();
+    return m_interpreter.callWordInModule(moduleName, name, args);
+}
+
+EzCallResult EzRuntime::pcallWordInModule(const std::string& moduleName,
+                                          const std::string& name,
+                                          const std::vector<StackValue>& args) {
+    try {
+        return EzCallResult{.ok = true, .values = callWordInModule(moduleName, name, args), .error = std::nullopt};
+    } catch (const EzException& e) {
+        return EzCallResult{.ok = false, .values = {}, .error = e.error()};
+    } catch (const std::exception& e) {
+        return unexpectedError(moduleName, e);
+    }
 }
 
 void EzRuntime::setGlobalEnvironment(EzEnvironmentPtr env) {

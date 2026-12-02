@@ -17,7 +17,7 @@
 
 namespace {
     std::string maskIncludeDirectives(const EzModuleNode& module) {
-        if (module.imports.empty()) {
+        if (module.imports.empty() && module.exportLine == 0) {
             return module.source;
         }
 
@@ -25,6 +25,9 @@ namespace {
         includeLines.reserve(module.imports.size());
         for (const auto& import : module.imports) {
             includeLines.insert(import.line);
+        }
+        if (module.exportLine != 0) {
+            includeLines.insert(module.exportLine);
         }
 
         std::string source = module.source;
@@ -58,7 +61,8 @@ namespace {
         size_t tokenIndex = 0;
 
         for (const auto& import : module.imports) {
-            while (tokenIndex < tokens.size() && tokens[tokenIndex].line < import.line) {
+            while (tokenIndex < tokens.size() && tokens[tokenIndex].line < import.line &&
+                   tokens[tokenIndex].line != module.exportLine) {
                 output.push_back(tokens[tokenIndex++]);
             }
 
@@ -70,7 +74,10 @@ namespace {
         }
 
         while (tokenIndex < tokens.size()) {
-            output.push_back(tokens[tokenIndex++]);
+            if (tokens[tokenIndex].line != module.exportLine) {
+                output.push_back(tokens[tokenIndex]);
+            }
+            ++tokenIndex;
         }
     }
 }
@@ -154,11 +161,32 @@ EzCompiledProgram EzEngine::compile(const EzLoadedModule& root) const {
         });
     }
 
+    std::vector<EzModuleExport> moduleExports;
+    for (const auto& module : graph.modules) {
+        if (module.exportLine != 0) {
+            moduleExports.push_back(EzModuleExport{.moduleName = module.moduleName, .names = module.exports});
+        }
+    }
+
+    std::vector<EzModuleLink> moduleImports;
+    for (const auto& module : graph.modules) {
+        for (const auto& import : module.imports) {
+            moduleImports.push_back(EzModuleLink{
+                .fromModule = module.moduleName,
+                .importPath = import.importPath,
+                .toModule = graph.modules[import.moduleIndex].moduleName,
+                .importedNames = import.importedNames
+            });
+        }
+    }
+
     return EzCompiledProgram{
         .moduleName = root.moduleName,
         .source = root.source,
         .tokens = std::move(tokens),
-        .modules = std::move(modules)
+        .modules = std::move(modules),
+        .moduleImports = std::move(moduleImports),
+        .moduleExports = std::move(moduleExports)
     };
 }
 
