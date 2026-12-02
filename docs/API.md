@@ -2,7 +2,8 @@
 
 This document describes the current host-facing C++ API for embedding EzLang.
 
-For a small end-to-end host example, see [examples/embed_basic.cpp](/examples/embed_basic.cpp).
+For integration recipes, see the [embedding guide](/docs/EMBEDDING.md).
+For runnable host programs, see the [embedding example index](/examples/README.md).
 For a stricter regression-style embedding check, see [tests/embed_smoke.cpp](/tests/embed_smoke.cpp).
 
 The intended flow is:
@@ -246,14 +247,17 @@ Compiles a source string into an `EzCompiledProgram`.
 
 Behavior:
 
-- tokenizes the source
+- resolves the module graph, including host-provided imports
+- tokenizes each module and preserves token module names for diagnostics
 - validates block structure
-- preserves `moduleName` for diagnostics
+- returns a reusable program that can initialize multiple independent runtimes
+
+The `EzLoadedModule` overload compiles a root module with explicit source and module name.
 
 Throws:
 
-- `EzException` for tokenize failures
-- `EzException` wrapping parse/block-validation failures
+- `EzException` with `Load`, `Tokenize`, or `Parse` phase as appropriate
+- load errors for missing/failing resolvers, empty module names, and recursive includes
 
 #### `createRuntime(...)`
 
@@ -460,11 +464,11 @@ Current behavior:
 
 #### `hasGlobal(...)`
 
-Checks whether a global exists.
+Checks whether a host/root global exists. Script-declared module globals can be inspected through `moduleEnvironment(...)`.
 
 #### `getGlobal(...)`
 
-Reads a global value.
+Reads a host or visible root-module global value.
 
 Throws if the global does not exist.
 
@@ -479,17 +483,17 @@ Behavior:
 - throws if the existing global is const
 - `isConst` only affects first creation
 
-Globals live inside the runtime's current `EzEnvironment`.
+New bindings are created in the host environment. Existing visible root-module bindings are updated for compatibility. Module-private bindings require `moduleEnvironment(...)`.
 
 #### `globalEnvironment()`
 
-Returns the runtime's current global environment object.
+Returns the runtime's host/root environment object, not a module-private environment.
 
 This is mainly useful when a host wants to inspect or intentionally share one environment across runtimes.
 
 #### `setGlobalEnvironment(...)`
 
-Replaces the runtime's global environment.
+Replaces the runtime's host/root environment and reparents all module environments to it.
 
 Behavior:
 

@@ -40,7 +40,8 @@ That keeps the language postfix and word-oriented while making the host API feel
 ## API Docs
 
 For the host-facing C++ API reference, see [docs/API.md](/docs/API.md).
-For a minimal embedding example, see [examples/embed_basic.cpp](/examples/embed_basic.cpp).
+For task-oriented integration guidance, see [docs/EMBEDDING.md](/docs/EMBEDDING.md).
+For runnable examples covering basic calls, in-memory modules, sandboxing, tables, and userdata, see [examples/README.md](/examples/README.md).
 
 ---
 
@@ -252,7 +253,7 @@ auto protectedCall = runtime.pcallWord("tick");
 
 - `EzEngine`: compiles source into a reusable program chunk
 - `EzRuntime`: owns one interpreter instance and keeps runtime state alive
-- `EzEnvironment`: table-backed global environment, isolated per runtime by default
+- `EzEnvironment`: table-backed host and per-module environments, isolated per runtime by default
 - `EzRuntimeLimits`: instruction budget, max call depth, stack depth, table entry count, string size, aggregate allocation budget, and cancellation hook
 - `EzCallResult`: protected-call result with `ok`, `values`, and optional error
 
@@ -454,7 +455,7 @@ VM path:
 ## Roadmap
 
 ### Near Term
-- more embedding examples and API docs
+- more host integration patterns and embedding recipes
 - stronger tests for `EzRuntime`, `pcallWord`, and runtime limits
 - more table helpers
 - better userdata ergonomics

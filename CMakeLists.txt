@@ -40,9 +40,17 @@ target_include_directories(ezlang_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_executable(ezlang main.cpp)
 target_link_libraries(ezlang PRIVATE ezlang_core)
 
+set(EZLANG_EMBED_EXAMPLES
+        embed_basic
+        embed_modules
+        embed_sandbox
+        embed_values)
+
 if (EZLANG_BUILD_EXAMPLES)
-    add_executable(ezlang_embed_basic examples/embed_basic.cpp)
-    target_link_libraries(ezlang_embed_basic PRIVATE ezlang_core)
+    foreach (example_name IN LISTS EZLANG_EMBED_EXAMPLES)
+        add_executable(ezlang_${example_name} examples/${example_name}.cpp)
+        target_link_libraries(ezlang_${example_name} PRIVATE ezlang_core)
+    endforeach ()
 endif ()
 
 if (EZLANG_BUILD_SMOKE_TESTS)
@@ -86,8 +94,13 @@ endfunction()
 
 ezlang_apply_platform_linking(ezlang)
 
-if (TARGET ezlang_embed_basic)
-    ezlang_apply_platform_linking(ezlang_embed_basic)
+if (EZLANG_BUILD_EXAMPLES)
+    foreach (example_name IN LISTS EZLANG_EMBED_EXAMPLES)
+        ezlang_apply_platform_linking(ezlang_${example_name})
+        if (EZLANG_BUILD_SMOKE_TESTS)
+            add_test(NAME ezlang_${example_name} COMMAND ezlang_${example_name})
+        endif ()
+    endforeach ()
 endif ()
 
 if (TARGET ezlang_embed_smoke)
