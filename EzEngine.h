@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "Loader.h"
 #include "Tokenizer.h"
 
 class Interpreter;
@@ -18,6 +19,7 @@ struct EzCompiledProgram {
     std::string moduleName;
     std::string source;
     std::vector<Token> tokens;
+    std::vector<EzLoadedModule> modules;
 };
 
 using EzNativeRegistrar = std::function<void(Interpreter&)>;
@@ -25,6 +27,7 @@ using EzInterpreterSetup = std::function<void(Interpreter&)>;
 
 struct EzEngineConfig {
     std::vector<EzNativeRegistrar> nativeRegistrars;
+    EzImportResolver importResolver;
 };
 
 class EzEngine {
@@ -32,6 +35,7 @@ public:
     explicit EzEngine(EzEngineConfig config = {});
 
     [[nodiscard]] EzCompiledProgram compile(std::string source, std::string moduleName = "<memory>") const;
+    [[nodiscard]] EzCompiledProgram compile(const EzLoadedModule& root) const;
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program) const;
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program, const EzRuntimeLimits& limits) const;
 

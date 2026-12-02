@@ -67,12 +67,22 @@ Interpreter::Interpreter(std::vector<Token> tokens,
                          Stack stack,
                          std::string source,
                          std::string moduleName,
-                         EzEnvironmentPtr globalEnv)
+                         EzEnvironmentPtr globalEnv,
+                         const std::vector<EzLoadedModule>& modules)
     : m_source(std::move(source)),
       m_stack(std::move(stack)),
       m_tokens(std::move(tokens)),
       m_moduleName(std::move(moduleName)),
       m_globalEnv(std::move(globalEnv)) {
+
+    for (const auto& module : modules) {
+        if (!module.moduleName.empty()) {
+            m_moduleSources.emplace(module.moduleName, module.source);
+        }
+    }
+    if (!m_moduleSources.contains(m_moduleName)) {
+        m_moduleSources.emplace(m_moduleName, m_source);
+    }
 
     if (!m_globalEnv) {
         m_globalEnv = std::make_shared<EzEnvironment>();
@@ -385,14 +395,28 @@ double Interpreter::toDouble(const StackValue &v) {
     throw std::runtime_error("[ERROR]: Expected numeric value, got non-numeric type");
 }
 
+std::string Interpreter::tokenModule(const Token& token, const std::string& fallbackModule) {
+    if (!token.module.empty()) {
+        return token.module;
+    }
+
+    return fallbackModule;
+}
+
 void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
      std::vector<BlockFrame> stack;
 
+    // Tokens keep the module they came from, so block errors can name the file
+    // that actually contains the mismatched keyword.
     auto errorAt = [](const std::string& msg, const Token& tok) {
-        throw std::runtime_error(
-            msg + " at line " + std::to_string(tok.line) +
-            ", column " + std::to_string(tok.column)
-        );
+        std::string where = " at line " + std::to_string(tok.line) +
+                            ", column " + std::to_string(tok.column);
+
+        if (!tok.module.empty()) {
+            where += " in module '" + tok.module + "'";
+        }
+
+        throw std::runtime_error(msg + where);
     };
 
     for (const auto & tok : tokens) {
@@ -477,11 +501,16 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
             case BlockKind::Word:  kindStr = "word";  break;
         }
 
-        throw std::runtime_error(
+        std::string unclosedMessage =
             "[ERROR]: Unclosed " + kindStr +
             " starting at line " + std::to_string(unclosed.startToken.line) +
-            ", column " + std::to_string(unclosed.startToken.column)
-        );
+            ", column " + std::to_string(unclosed.startToken.column);
+
+        if (!unclosed.startToken.module.empty()) {
+            unclosedMessage += " in module '" + unclosed.startToken.module + "'";
+        }
+
+        throw std::runtime_error(unclosedMessage);
     }
 }
 
@@ -552,13 +581,13 @@ void Interpreter::executePush(const StackValue &value) {
 }
 
 void Interpreter::executeStrLiteral() {
-    const auto [type, value, line, col] =
+    const auto [type, value, line, col, module] =
         consume(TokenType::STR_LITERAL, "[ERROR]: Expected string literal");
     m_stack.push(value);
 }
 
 void Interpreter::executeIntLiteral() {
-    const auto [type, value, line, col] = consume(TokenType::INT_LITERAL, "[ERROR]: Expected integer literal");
+    const auto [type, value, line, col, module] = consume(TokenType::INT_LITERAL, "[ERROR]: Expected integer literal");
     m_stack.push(value);
 }
 
@@ -977,8 +1006,12 @@ void Interpreter::executeDefineVariable() {
 
 void Interpreter::defineVariable(const bool isConst) {
     // Stack: [..., initialValue]
+    // `0 var x` is the same as `0 ! x`: the value on top of the stack becomes the
+    // binding's initial value, so a declaration always leaves a usable variable.
     if (m_stack.empty()) {
-        throw std::runtime_error("[INTERPRETER][ERROR]: Cannot define a variable: stack is empty");
+        throw std::runtime_error(
+            std::string("[INTERPRETER][ERROR]: Cannot define a variable: expected an initial value on the stack before ") +
+            (isConst ? "'const'" : "'var'"));
     }
 
     // The next token must be identifier
@@ -1518,11 +1551,17 @@ void Interpreter::executeStoreVariable() {
         throw std::runtime_error("[INTERPRETER][ERROR]: Cannot store variable: Stack is empty");
     }
 
-    // Consume '!' (STORE_VARIABLE)
-    consume();
+    // Consume '!' (STORE_VARIABLE); the tokenizer stores the target name on it.
+    const Token storeTok = consume(TokenType::STORE_VARIABLE, "[INTERPRETER][ERROR]: Expected '!'");
 
-    const Token nameTok = consume(TokenType::IDENTIFIER, "[INTERPRETER][ERROR]: Expected identifier before '!'");
-    const auto& name = std::get<std::string>(nameTok.value);
+    std::string name;
+    if (const auto* tokenName = std::get_if<std::string>(&storeTok.value); tokenName && !tokenName->empty()) {
+        name = *tokenName;
+    } else {
+        // Older call sites still emit a bare '!' followed by an identifier.
+        name = std::get<std::string>(
+            consume(TokenType::IDENTIFIER, "[INTERPRETER][ERROR]: Expected identifier after '!'").value);
+    }
 
     const auto envWithBinding = findEnvironmentWithBinding(m_globalEnv, name);
     if (!envWithBinding) {
@@ -2000,23 +2039,27 @@ void Interpreter::execute() {
 }
 
 std::string Interpreter::buildRuntimeErrorContext(const size_t line, const size_t column) const {
+    return buildRuntimeErrorContext(m_source, line, column);
+}
+
+std::string Interpreter::buildRuntimeErrorContext(const std::string& source, const size_t line, const size_t column) const {
     size_t idx = 0;
     size_t currentLine = 1;
 
-    while (currentLine < line && idx < m_source.size()) {
-        if (m_source[idx] == '\n') {
+    while (currentLine < line && idx < source.size()) {
+        if (source[idx] == '\n') {
             currentLine++;
         }
         idx++;
     }
 
     const size_t lineStart = idx;
-    while (idx < m_source.size() && m_source[idx] != '\n') {
+    while (idx < source.size() && source[idx] != '\n') {
         idx++;
     }
     const size_t lineEnd = idx;
 
-    const std::string lineStr = m_source.substr(lineStart, lineEnd - lineStart);
+    const std::string lineStr = source.substr(lineStart, lineEnd - lineStart);
 
     std::ostringstream out;
     out << "    " << lineStr << "\n";
@@ -2040,9 +2083,15 @@ EzException Interpreter::makeRuntimeException(const std::string& message) {
 
     if (reportPos < m_tokens.size()) {
         const Token& token = m_tokens[reportPos];
+        location.module = tokenModule(token, m_moduleName);
         location.line = token.line;
         location.column = token.column;
-        snippet = buildRuntimeErrorContext(token.line, token.column);
+
+        if (const auto moduleSource = m_moduleSources.find(location.module); moduleSource != m_moduleSources.end()) {
+            snippet = buildRuntimeErrorContext(moduleSource->second, token.line, token.column);
+        } else {
+            snippet = buildRuntimeErrorContext(token.line, token.column);
+        }
     }
 
     m_errorPos = static_cast<size_t>(-1);

@@ -1,0 +1,9 @@
+; `N var name` declares and initialises, so it behaves like `N ! name`.
+0 var x
+@x print
+
+7 var y
+@y print
+
+5 ! x
+@x print

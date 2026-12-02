@@ -4,11 +4,13 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <algorithm>
 #include <limits>
 
 #include "EzError.h"
+#include "Loader.h"
 #include "Stack.h"
 #include "Tokenizer.h"
 
@@ -143,7 +145,8 @@ public:
                          Stack stack,
                          std::string source,
                          std::string moduleName = "<memory>",
-                         EzEnvironmentPtr globalEnv = std::make_shared<EzEnvironment>());
+                         EzEnvironmentPtr globalEnv = std::make_shared<EzEnvironment>(),
+                         const std::vector<EzLoadedModule>& modules = {});
 
     /**
      *
@@ -210,7 +213,13 @@ public:
      */
     static void validateBlocks(const std::vector<Token>& tokens);
 
+    /**
+     * Returns the module a token belongs to, falling back when the token has none.
+     */
+    [[nodiscard]] static std::string tokenModule(const Token& token, const std::string& fallbackModule = {});
+
     std::string buildRuntimeErrorContext(size_t line, size_t column) const;
+    std::string buildRuntimeErrorContext(const std::string& source, size_t line, size_t column) const;
     EzException makeRuntimeException(const std::string& message);
 
     bool hasWord(const std::string& name) const;
@@ -2113,6 +2122,7 @@ private:
     std::vector<size_t> m_structMarks;
 
     std::string m_moduleName;
+    std::unordered_map<std::string, std::string> m_moduleSources;
     EzEnvironmentPtr m_globalEnv;
 
     // Call stack frames

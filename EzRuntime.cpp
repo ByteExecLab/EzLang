@@ -22,7 +22,7 @@ EzRuntime::EzRuntime(const EzCompiledProgram& program,
                      EzRuntimeLimits limits)
     : m_program(program),
       m_globalEnv(std::make_shared<EzEnvironment>()),
-      m_interpreter(m_program.tokens, Stack{}, m_program.source, m_program.moduleName, m_globalEnv),
+      m_interpreter(m_program.tokens, Stack{}, m_program.source, m_program.moduleName, m_globalEnv, m_program.modules),
       m_limits(std::move(limits)) {
     for (const auto& registrar : registrars) {
         registrar(m_interpreter);

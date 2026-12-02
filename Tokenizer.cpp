@@ -10,6 +10,8 @@ Tokenizer::Tokenizer(std::string source, std::string moduleName): m_moduleName(s
 auto Tokenizer::readNumber(std::string prefix = "") {
     std::string num = std::move(prefix);
     bool isFloat = false;
+    const size_t startLine = m_line;
+    const size_t startColumn = m_column - static_cast<size_t>(num.size());
 
     // Digits before decimal
     while (peek().has_value() && std::isdigit(peek().value())) {
@@ -27,9 +29,9 @@ auto Tokenizer::readNumber(std::string prefix = "") {
 
     try {
         if (isFloat) {
-            m_tokens.emplace_back(TokenType::FLOAT_LITERAL, std::stod(num));
+            m_tokens.emplace_back(TokenType::FLOAT_LITERAL, std::stod(num), startLine, startColumn);
         } else {
-            m_tokens.emplace_back(TokenType::INT_LITERAL, std::stoi(num));
+            m_tokens.emplace_back(TokenType::INT_LITERAL, std::stoi(num), startLine, startColumn);
         }
     } catch (const std::exception& e) {
         throwTokenizeError("[LEXER][ERROR]: Number parsing error: " +  std::string(e.what()), m_line, m_column);
@@ -162,7 +164,25 @@ std::vector<Token> Tokenizer::tokenize() {
                     m_tokens.emplace_back(TokenType::NOT_EQUALS, std::string{}, m_line, m_column);
                 }
                 else {
-                    m_tokens.emplace_back(TokenType::STORE_VARIABLE, std::string{}, m_line, m_column);
+                    // `! name` stores into an existing global. The name is read
+                    // here (not by the parser) so it may contain '-' like any
+                    // other identifier.
+                    while (peek().has_value() && (peek().value() == ' ' || peek().value() == '\t')) {
+                        consume();
+                    }
+
+                    if (!peek().has_value() || !std::isalpha(static_cast<unsigned char>(peek().value()))) {
+                        throwTokenizeError("[LEXER][ERROR]: Expected identifier after '!'", m_line, m_column);
+                    }
+
+                    std::string name;
+                    while (peek().has_value() &&
+                           (std::isalnum(static_cast<unsigned char>(peek().value())) || peek().value() == '_' ||
+                            peek().value() == '-')) {
+                        name += consume();
+                    }
+
+                    m_tokens.emplace_back(TokenType::STORE_VARIABLE, name, m_line, m_column);
                 }
                 break;
             }
@@ -197,7 +217,9 @@ std::vector<Token> Tokenizer::tokenize() {
                 }
 
                 std::string name;
-                while (peek().has_value() && std::isalnum(peek().value())) {
+                while (peek().has_value() &&
+                       (std::isalnum(static_cast<unsigned char>(peek().value())) || peek().value() == '_' ||
+                        peek().value() == '-')) {
                     name += consume();
                 }
 
@@ -302,6 +324,12 @@ std::vector<Token> Tokenizer::tokenize() {
             }
         }
     }
+    for (auto& token : m_tokens) {
+        if (token.module.empty()) {
+            token.module = m_moduleName;
+        }
+    }
+
     return m_tokens;
 }
 

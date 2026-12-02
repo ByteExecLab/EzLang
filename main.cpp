@@ -108,13 +108,13 @@ int main(int argc, char** argv) {
         std::filesystem::path path = filename;
 
         EzLoadedModule root = loadModuleFromFilesystem(path);
-        std::string source = expandIncludes(root, resolveModuleFromFilesystem);
 
         EzEngine engine(EzEngineConfig{
-            .nativeRegistrars = { registerStdIo }
+            .nativeRegistrars = { registerStdIo },
+            .importResolver = resolveModuleFromFilesystem
         });
 
-        EzCompiledProgram program = engine.compile(std::move(source), root.moduleName);
+        EzCompiledProgram program = engine.compile(root);
 
         if (dumpTokens) {
             dumpTokensFn(program.tokens);

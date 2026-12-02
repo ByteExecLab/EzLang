@@ -73,6 +73,7 @@ struct Token {
 
     size_t line = 0;
     size_t column = 0;
+    std::string module;
 
     explicit Token(const TokenType t) : type(t), value(std::monostate{}) {} /**
      * Constructs a Token object with the specified token type and integer value.
@@ -264,6 +265,7 @@ inline std::string tokenTypeToString(const TokenType type) {
         {TokenType::CONST, "CONST"},
         {TokenType::VAR, "VAR"},
         {TokenType::LOAD_VARIABLE, "LOAD_VARIABLE"},
+        {TokenType::STORE_VARIABLE, "STORE_VARIABLE"},
         //
         {TokenType::PRINT, "PRINT"},
         {TokenType::INT_LITERAL, "INT_LITERAL"},

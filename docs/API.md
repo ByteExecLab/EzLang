@@ -32,14 +32,19 @@ struct EzCompiledProgram {
     std::string moduleName;
     std::string source;
     std::vector<Token> tokens;
+    std::vector<EzLoadedModule> modules;
 };
 ```
 
 This is the result of `EzEngine::compile(...)`.
 
-- `moduleName`: the source name used in diagnostics
-- `source`: the full source text
-- `tokens`: the tokenized and block-validated program
+- `moduleName`: the source name of the root module, used as a diagnostics fallback
+- `source`: the root module source text
+- `tokens`: the tokenized and block-validated program, in include order, with every included module body emitted once
+- `modules`: every resolved module (root included), each with its name and source
+
+Each token carries a `module` field, so a single flattened token stream still points every
+token at the file it came from.
 
 In the current implementation, this is a lightweight compiled chunk for the interpreter path.
 
@@ -125,7 +130,7 @@ struct EzEnvironment {
 Current behavior:
 
 - each `EzRuntime` owns one global environment by default
-- `var` and `const` create bindings in that environment
+- `var` and `const` create bindings in that environment, storing the value on the stack as the initial value (`0 var x` is `0 ! x`)
 - `@name` reads through the environment chain
 - `value ! name` updates an existing binding through the environment chain
 - `setGlobal(...)` from the host writes into the runtime's current environment
@@ -191,10 +196,14 @@ using EzNativeRegistrar = std::function<void(Interpreter&)>;
 
 struct EzEngineConfig {
     std::vector<EzNativeRegistrar> nativeRegistrars;
+    EzImportResolver importResolver;
 };
 ```
 
 `nativeRegistrars` are applied to each runtime created by the engine.
+
+`importResolver` loads `# "path"` includes at compile time. See
+[Loader API](#loader-api) for the signature and the include-once rules.
 
 Typical use:
 
@@ -609,6 +618,24 @@ using EzImportResolver =
     std::function<EzLoadedModule(const std::string& fromModule,
                                  const std::string& importPath)>;
 
+struct EzModuleImport {
+    size_t line = 0;
+    size_t moduleIndex = 0;
+};
+
+struct EzModuleNode {
+    std::string moduleName;
+    std::string source;
+    std::vector<EzModuleImport> imports;
+};
+
+struct EzModuleGraph {
+    std::vector<EzModuleNode> modules;
+    size_t rootIndex = 0;
+};
+
+EzModuleGraph resolveModuleGraph(const EzLoadedModule& root, const EzImportResolver& resolver);
+
 std::string expandIncludes(const EzLoadedModule& root, const EzImportResolver& resolver);
 
 EzLoadedModule loadModuleFromFilesystem(const std::filesystem::path& path);
@@ -619,13 +646,33 @@ EzLoadedModule resolveModuleFromFilesystem(const std::string& fromModule,
 
 Use this layer when the host wants to control how `# "..."` includes are resolved.
 
+Rules:
+
+- `moduleName` is the deduplication key. A module whose name was already visited is not
+  loaded or executed again, so diamond includes and duplicate includes run their top-level
+  code once
+- a module that is re-entered while it is still loading is a load error (recursive include)
+- a directive compiled with no resolver configured is a load error
+- a resolver that throws surfaces as a load error at compile time
+- `resolveModuleGraph` returns the whole graph, so hosts can inspect the module set;
+  `EzEngine::compile(...)` uses it to build `EzCompiledProgram`
+
 Current CLI behavior:
 
 - loads the root module from disk
-- resolves includes from disk
-- expands them into one source string before compilation
+- resolves includes from disk, relative to the including file
+- compiles the module graph directly, keeping module names on tokens for diagnostics
 
-Embedded hosts can replace that with in-memory or application-specific resolution.
+Embedded hosts can replace that with in-memory or application-specific resolution:
+
+```cpp
+EzEngine engine(EzEngineConfig{
+    .nativeRegistrars = {},
+    .importResolver = [](const std::string&, const std::string& importPath) {
+        return EzLoadedModule{.moduleName = importPath, .source = files.at(importPath)};
+    }
+});
+```
 
 ## Example
 
@@ -681,6 +728,7 @@ These APIs are usable now, but still evolving.
 
 Areas likely to expand next:
 
+- per-module environments (modules currently share the runtime global environment)
 - clearer module-environment API
 - environment chaining and module environments on top of `EzEnvironment`
 - better userdata convenience wrappers

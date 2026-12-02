@@ -1,0 +1,5 @@
+#"common.ez"
+
+word left-value 0
+    common-value 1 +
+end

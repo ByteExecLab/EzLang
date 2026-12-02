@@ -1,6 +1,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "EzEngine.h"
@@ -345,6 +346,366 @@ int main() {
         const auto sharedScoreB = sharedRuntimeB.callWord("readScore");
         require(requireInt(sharedScoreB.at(0), "shared runtime B score") == 123,
                 "shared runtimes should observe the same global environment");
+
+        // A root that includes the same file twice, and a root that includes
+        // it directly as well, still resolves to one module body.
+        const std::unordered_map<std::string, std::string> repeatSources = {
+            {"twice.ez", R"(#"leaf.ez"
+#"leaf.ez"
+)"},
+            {"leaf.ez", R"(1 @leaf-count + ! leaf-count
+word leaf-value 0
+    7
+end
+)"}
+        };
+
+        const EzImportResolver repeatResolver =
+            [&repeatSources](const std::string&, const std::string& importPath) {
+                const auto it = repeatSources.find(importPath);
+                if (it == repeatSources.end()) {
+                    throw std::runtime_error("test resolver has no module named " + importPath);
+                }
+
+                return EzLoadedModule{.moduleName = importPath, .source = it->second};
+            };
+
+        EzEngine repeatEngine(EzEngineConfig{
+            .nativeRegistrars = {},
+            .importResolver = repeatResolver
+        });
+
+        const std::unordered_map<std::string, std::string> moduleSources = {
+            {"left.ez", R"(#"common.ez"
+word left-value 0
+    10
+end
+)"},
+            {"right.ez", R"(#"common.ez"
+word right-value 0
+    20
+end
+)"},
+            {"common.ez", R"(1 @shared + ! shared
+1 @include-count + ! include-count
+word common-value 0
+    100
+end
+)"},
+            {"broken.ez", "missing-from-module\n"},
+            {"cycle-a.ez", R"(#"cycle-b.ez")"},
+            {"cycle-b.ez", R"(#"cycle-a.ez")"}
+        };
+
+        const EzImportResolver moduleResolver =
+            [&moduleSources](const std::string&, const std::string& importPath) {
+                const auto it = moduleSources.find(importPath);
+                if (it == moduleSources.end()) {
+                    throw std::runtime_error("test resolver has no module named " + importPath);
+                }
+
+                return EzLoadedModule{
+                    .moduleName = importPath,
+                    .source = it->second
+                };
+            };
+
+        EzEngine moduleEngine(EzEngineConfig{
+            .nativeRegistrars = {},
+            .importResolver = moduleResolver
+        });
+
+        const EzCompiledProgram diamondProgram = moduleEngine.compile(R"(
+0 var shared
+0 var include-count
+#"left.ez"
+#"right.ez"
+word readShared 0
+    @shared
+end
+word readCommon 0
+    common-value
+end
+)", "module-root.ez");
+
+        require(diamondProgram.modules.size() == 4,
+                "diamond include should compile four unique modules");
+        require(diamondProgram.tokens.front().module == "module-root.ez",
+                "root tokens should retain their module name");
+
+        EzRuntime diamondRuntime = moduleEngine.createRuntime(diamondProgram);
+        const EzCallResult diamondInit = diamondRuntime.pcallInitialize();
+        require(diamondInit.ok, "diamond include program should initialize");
+        require(requireInt(diamondRuntime.callWord("readShared").at(0), "include-once shared value") == 1,
+                "a diamond include should execute the shared module body once");
+        require(requireInt(diamondRuntime.callWord("readCommon").at(0), "shared module word") == 100,
+                "words from a shared include should remain available");
+
+        const EzCompiledProgram brokenProgram = moduleEngine.compile(R"(#"broken.ez")", "diag-root.ez");
+        EzRuntime brokenRuntime = moduleEngine.createRuntime(brokenProgram);
+        const EzCallResult brokenInit = brokenRuntime.pcallInitialize();
+        require(!brokenInit.ok, "a failure in an included module should surface at initialize");
+        require(brokenInit.error.has_value(), "included module failure should include an error");
+        require(brokenInit.error->location.module == "broken.ez",
+                "runtime diagnostics should report the included module");
+        require(brokenInit.error->location.line == 1,
+                "runtime diagnostics should report the included module line");
+        require(brokenInit.error->snippet.find("missing-from-module") != std::string::npos,
+                "runtime diagnostics should use the included module source");
+
+        bool missingResolverFailed = false;
+        try {
+            EzEngine noResolverEngine;
+            (void)noResolverEngine.compile(R"(#"missing.ez")", "missing-root.ez");
+        } catch (const EzException& e) {
+            missingResolverFailed =
+                e.error().phase == EzErrorPhase::Load &&
+                e.error().message.find("No import resolver configured") != std::string::npos;
+        }
+        require(missingResolverFailed,
+                "compiling an include without an import resolver should fail with a load error");
+
+        bool recursiveIncludeFailed = false;
+        try {
+            (void)moduleEngine.compile(R"(#"cycle-a.ez")", "cycle-root.ez");
+        } catch (const EzException& e) {
+            recursiveIncludeFailed =
+                e.error().phase == EzErrorPhase::Load &&
+                e.error().message.find("recursive include") != std::string::npos;
+        }
+        require(recursiveIncludeFailed,
+                "recursive includes should fail with a load error");
+
+        {
+            // `var` stores its initial value, so `0 var x` and `0 ! x` agree.
+            const EzCompiledProgram varProgram = engine.compile(R"(
+0 var counter
+7 var other
+word readCounter 0
+    @counter
+end
+word readOther 0
+    @other
+end
+)", "embed_smoke_var_init.ez");
+
+            EzRuntime varRuntime = engine.createRuntime(varProgram);
+            require(varRuntime.pcallInitialize().ok, "var initial-value program should initialize");
+            require(requireInt(varRuntime.getGlobal("counter"), "var initial value") == 0,
+                    "`0 var counter` should bind 0 before any store");
+            require(requireInt(varRuntime.getGlobal("other"), "var initial value 2") == 7,
+                    "`7 var other` should bind 7 before any store");
+            require(requireInt(varRuntime.callWord("readCounter").at(0), "var read") == 0,
+                    "a word should read the declared initial value");
+            require(requireInt(varRuntime.callWord("readOther").at(0), "var read 2") == 7,
+                    "a word should read the declared initial value 2");
+
+            varRuntime.rawInterpreter().setGlobal("counter", StackValue{3});
+            require(requireInt(varRuntime.callWord("readCounter").at(0), "var read after set") == 3,
+                    "a var declared with an initial value should stay assignable");
+        }
+
+        // --- include-once / module-aware loading regressions -----------------
+
+        {
+            // The shared module body is the only writer of include-count, so a
+            // second execution would make it 2 instead of 1.
+            const EzCompiledProgram includeOnceProgram = moduleEngine.compile(R"(
+0 var shared
+0 var include-count
+#"left.ez"
+#"right.ez"
+word readIncludeCount 0
+    @include-count
+end
+word readSharedFromModules 0
+    @shared
+end
+)", "include-once-root.ez");
+
+            EzRuntime includeOnceRuntime = moduleEngine.createRuntime(includeOnceProgram);
+            const EzCallResult includeOnceInit = includeOnceRuntime.pcallInitialize();
+            if (!includeOnceInit.ok && includeOnceInit.error.has_value()) {
+                std::cerr << "include-once init failed: " << includeOnceInit.error->message
+                          << " @" << includeOnceInit.error->location.module
+                          << ":" << includeOnceInit.error->location.line << "\n"
+                          << includeOnceInit.error->snippet << "\n";
+            }
+            require(includeOnceInit.ok,
+                    "include-once program should initialize");
+            require(requireInt(includeOnceRuntime.callWord("readIncludeCount").at(0), "include-once count") == 1,
+                    "duplicate top-level side effects should run once per module");
+            require(requireInt(includeOnceRuntime.callWord("readSharedFromModules").at(0), "include-once shared") == 1,
+                    "a shared include should run its top-level side effects once");
+            require(requireInt(includeOnceRuntime.getGlobal("include-count"), "include-once host count") == 1,
+                    "a shared include should only bump include-count once");
+        }
+
+        {
+            const EzCompiledProgram repeatProgram = repeatEngine.compile(R"(
+0 var leaf-count
+#"twice.ez"
+#"leaf.ez"
+word readLeafCount 0
+    @leaf-count
+end
+)", "repeat-root.ez");
+
+            require(repeatProgram.modules.size() == 3,
+                    "repeated includes should compile three unique modules");
+
+            EzRuntime repeatRuntime = repeatEngine.createRuntime(repeatProgram);
+            require(repeatRuntime.pcallInitialize().ok, "repeated include program should initialize");
+            require(requireInt(repeatRuntime.callWord("readLeafCount").at(0), "repeated include count") == 1,
+                    "a leaf included twice directly and once nested should run once");
+        }
+
+        {
+            const std::unordered_map<std::string, std::string> tokenSources = {
+                {"token-child.ez", "word child-word 0\n    1\nend\n"}
+            };
+
+            const EzImportResolver tokenResolver =
+                [&tokenSources](const std::string&, const std::string& importPath) {
+                    const auto it = tokenSources.find(importPath);
+                    if (it == tokenSources.end()) {
+                        throw std::runtime_error("test resolver has no module named " + importPath);
+                    }
+
+                    return EzLoadedModule{.moduleName = importPath, .source = it->second};
+                };
+
+            EzEngine tokenEngine(EzEngineConfig{
+                .nativeRegistrars = {},
+                .importResolver = tokenResolver
+            });
+
+            const EzCompiledProgram tokenProgram = tokenEngine.compile(R"(#"token-child.ez"
+word root-word 0
+    2
+end
+)", "token-root.ez");
+
+            std::unordered_map<std::string, size_t> tokenCounts;
+            for (const auto& token : tokenProgram.tokens) {
+                tokenCounts[token.module] += 1;
+            }
+
+            require(tokenCounts.contains("token-root.ez") && tokenCounts.contains("token-child.ez"),
+                    "tokens from every module should keep their module name");
+            require(tokenCounts["token-child.ez"] == 5,
+                    "included module tokens should be tagged with the included module");
+        }
+
+        {
+            const EzCompiledProgram brokenIncludeProgram = moduleEngine.compile(R"(
+#"broken.ez"
+)", "broken-root.ez");
+
+            require(brokenIncludeProgram.tokens.size() == 1,
+                    "an include directive should not leave stray tokens behind");
+            require(brokenIncludeProgram.tokens.front().module == "broken.ez",
+                    "included tokens should carry the included module name");
+        }
+
+        {
+            const std::unordered_map<std::string, std::string> blockSources = {
+                {"bad-block.ez", "word broken 0\n    1\n"}
+            };
+
+            const EzImportResolver blockResolver =
+                [&blockSources](const std::string&, const std::string& importPath) {
+                    const auto it = blockSources.find(importPath);
+                    if (it == blockSources.end()) {
+                        throw std::runtime_error("test resolver has no module named " + importPath);
+                    }
+
+                    return EzLoadedModule{.moduleName = importPath, .source = it->second};
+                };
+
+            EzEngine blockEngine(EzEngineConfig{
+                .nativeRegistrars = {},
+                .importResolver = blockResolver
+            });
+
+            bool blockErrorFailed = false;
+            try {
+                (void)blockEngine.compile(R"(#"bad-block.ez")", "block-root.ez");
+            } catch (const EzException& e) {
+
+                blockErrorFailed =
+                    e.error().phase == EzErrorPhase::Parse &&
+                    e.error().location.module == "bad-block.ez" &&
+                    e.error().location.line == 1 &&
+                    e.error().message.find("Unclosed word") != std::string::npos;
+            }
+            require(blockErrorFailed,
+                    "a block error in an included module should report that module");
+        }
+
+        {
+            // A missing resolver must not resolve anything, even transitively.
+            const std::unordered_map<std::string, std::string> nestedSources = {
+                {"outer.ez", R"(#"inner.ez")"},
+                {"inner.ez", R"(#"absent.ez")"}
+            };
+
+            const EzImportResolver nestedResolver =
+                [&nestedSources](const std::string&, const std::string& importPath) {
+                    const auto it = nestedSources.find(importPath);
+                    if (it == nestedSources.end()) {
+                        throw std::runtime_error("test resolver has no module named " + importPath);
+                    }
+
+                    return EzLoadedModule{.moduleName = importPath, .source = it->second};
+                };
+
+            EzEngine nestedEngine(EzEngineConfig{
+                .nativeRegistrars = {},
+                .importResolver = nestedResolver
+            });
+
+            bool nestedResolverFailed = false;
+            try {
+                (void)nestedEngine.compile(R"(#"outer.ez")", "nested-root.ez");
+            } catch (const EzException& e) {
+                nestedResolverFailed = e.error().phase == EzErrorPhase::Load;
+            }
+            require(nestedResolverFailed, "an unresolvable transitive include should fail to load");
+            (void)nestedSources;
+        }
+
+        {
+            // Self-include is the smallest recursive include.
+            const std::unordered_map<std::string, std::string> selfSources = {
+                {"self.ez", R"(#"self.ez")"}
+            };
+
+            const EzImportResolver selfResolver =
+                [&selfSources](const std::string&, const std::string& importPath) {
+                    const auto it = selfSources.find(importPath);
+                    if (it == selfSources.end()) {
+                        throw std::runtime_error("test resolver has no module named " + importPath);
+                    }
+
+                    return EzLoadedModule{.moduleName = importPath, .source = it->second};
+                };
+
+            EzEngine selfEngine(EzEngineConfig{
+                .nativeRegistrars = {},
+                .importResolver = selfResolver
+            });
+
+            bool selfIncludeFailed = false;
+            try {
+                (void)selfEngine.compile(R"(#"self.ez")", "self-root.ez");
+            } catch (const EzException& e) {
+                selfIncludeFailed =
+                    e.error().phase == EzErrorPhase::Load &&
+                    e.error().message.find("recursive include") != std::string::npos;
+            }
+            require(selfIncludeFailed, "a module that includes itself should fail to load");
+        }
 
         std::cout << "embed smoke ok\n";
         return 0;

@@ -62,6 +62,7 @@ For a minimal embedding example, see [examples/embed_basic.cpp](/examples/embed_
 
 ### Variables
 - per-runtime global environment with `var` and `const`
+- `value var name` declares the global and stores `value` in it, so `0 var x` is the same as `0 ! x`
 - explicit global load with `@name`
 - explicit global store with `value ! name`
 - frame-local `let name`
@@ -332,8 +333,34 @@ Embedded hosts can catch `EzException` directly or use protected runtime calls l
 
 ## Modules and Imports
 
-The CLI currently resolves includes from the filesystem.
-The engine itself is designed so embedded hosts can provide their own import resolver and serve modules from memory or another source.
+Includes are resolved at compile time through an import resolver:
+
+```ezlang
+#"std/std_math.ez"
+```
+
+- `#"path"` includes another module (the CLI resolves paths relative to the including file)
+- each resolved module body runs once, so diamond includes and repeated includes do not repeat top-level side effects
+- recursive include chains are a load error
+- every token keeps the module it came from, so runtime and parse diagnostics name the right file, line, column and snippet
+
+Embedded hosts install their own resolver through `EzEngineConfig`:
+
+```cpp
+EzEngine engine(EzEngineConfig{
+    .nativeRegistrars = {},
+    .importResolver = [](const std::string& fromModule, const std::string& importPath) {
+        return EzLoadedModule{
+            .moduleName = importPath,
+            .source = virtualFileSystem.at(importPath)
+        };
+    }
+});
+```
+
+The module name a resolver returns is the deduplication key: returning the same name for the
+same file is what makes include-once work. A resolver that throws becomes a load error, and
+compiling an include with no resolver configured fails with a load error naming the directive.
 
 This keeps embedding safe and host-controlled instead of forcing direct disk access.
 

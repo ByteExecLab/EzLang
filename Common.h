@@ -29,9 +29,10 @@ struct EzTableKey {
     std::variant<int, std::string> value;
 
     EzTableKey() = default;
-    EzTableKey(const int v) : value(v) {}
-    EzTableKey(std::string v) : value(std::move(v)) {}
-    EzTableKey(const char* v) : value(std::string(v)) {}
+
+    explicit EzTableKey(const int v) : value(v) {}
+    explicit EzTableKey(std::string v) : value(std::move(v)) {}
+    explicit EzTableKey(const char* v) : value(std::string(v)) {}
 
     bool operator==(const EzTableKey& other) const = default;
 };
