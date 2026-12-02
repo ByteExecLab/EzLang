@@ -1,5 +1,6 @@
 #include "Interpreter.h"
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -163,6 +164,169 @@ Interpreter::Interpreter(std::vector<Token> tokens,
         {TokenType::STRUCT_SET,    [this]() { executeStructSet(); }},
         {TokenType::STRUCT_ACCESS, [this]() { executeStructAccess(); }},
     };
+
+    registerCollectionWords();
+}
+
+void Interpreter::registerCollectionWords() {
+    auto requireKey = [](const StackValue& value, const char* who) -> EzTableKey {
+        if (std::holds_alternative<int>(value)) {
+            return EzTableKey{std::get<int>(value)};
+        }
+
+        if (std::holds_alternative<std::string>(value)) {
+            return EzTableKey{std::get<std::string>(value)};
+        }
+
+        throw std::runtime_error(std::string(who) + ": expected int or string key");
+    };
+
+    // ( table value -- table )
+    registerNativeWord("array-push", 2, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue valueV = st.pop();
+        StackValue tableV = st.pop();
+
+        auto& table = expectTable(tableV, "[ERROR]: array-push: expected table");
+
+        int nextIndex = 0;
+        for (const auto& [key, _] : table.entries) {
+            if (std::holds_alternative<int>(key.value)) {
+                const int candidate = std::get<int>(key.value) + 1;
+                if (candidate > nextIndex) {
+                    nextIndex = candidate;
+                }
+            }
+        }
+
+        table.entries[EzTableKey{nextIndex}] = std::make_shared<StackValue>(valueV);
+        st.push(tableV);
+        return ControlSignal::None;
+    });
+
+    // ( table -- value )
+    registerNativeWord("array-pop", 1, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        StackValue tableV = st.pop();
+
+        auto& table = expectTable(tableV, "[ERROR]: array-pop: expected table");
+
+        int maxIndex = 0;
+        bool found = false;
+        for (const auto& [key, _] : table.entries) {
+            if (!std::holds_alternative<int>(key.value)) {
+                continue;
+            }
+
+            const int index = std::get<int>(key.value);
+            if (!found || index > maxIndex) {
+                maxIndex = index;
+                found = true;
+            }
+        }
+
+        if (!found) {
+            throw std::runtime_error("[ERROR]: array-pop: array is empty");
+        }
+
+        const StackValue value = *table.entries.at(EzTableKey{maxIndex});
+        table.entries.erase(EzTableKey{maxIndex});
+        st.push(value);
+        return ControlSignal::None;
+    });
+
+    // ( table index -- table )
+    registerNativeWord("array-del", 2, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue indexV = st.pop();
+        StackValue tableV = st.pop();
+
+        if (!std::holds_alternative<int>(indexV)) {
+            throw std::runtime_error("[ERROR]: array-del: expected int index");
+        }
+
+        auto& table = expectTable(tableV, "[ERROR]: array-del: expected table");
+        table.entries.erase(EzTableKey{std::get<int>(indexV)});
+        st.push(tableV);
+        return ControlSignal::None;
+    });
+
+    // ( table -- int )
+    registerNativeWord("table-len", 1, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue tableV = st.pop();
+
+        const auto& table = expectTable(tableV, "[ERROR]: table-len: expected table");
+        st.push(static_cast<int>(table.entries.size()));
+        return ControlSignal::None;
+    });
+
+    // ( table key -- bool )
+    registerNativeWord("table-has", 2, [requireKey](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue keyV = st.pop();
+        const StackValue tableV = st.pop();
+
+        const auto& table = expectTable(tableV, "[ERROR]: table-has: expected table");
+        const EzTableKey key = requireKey(keyV, "[ERROR]: table-has");
+        st.push(table.entries.contains(key) ? 1 : 0);
+        return ControlSignal::None;
+    });
+
+    // ( table -- array )
+    registerNativeWord("table-keys", 1, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue tableV = st.pop();
+
+        const auto& table = expectTable(tableV, "[ERROR]: table-keys: expected table");
+
+        std::vector<EzTableKey> keys;
+        keys.reserve(table.entries.size());
+        for (const auto& [key, _] : table.entries) {
+            keys.push_back(key);
+        }
+
+        std::sort(keys.begin(), keys.end(), [](const EzTableKey& a, const EzTableKey& b) {
+            const bool aIsInt = std::holds_alternative<int>(a.value);
+            const bool bIsInt = std::holds_alternative<int>(b.value);
+
+            if (aIsInt != bIsInt) {
+                return aIsInt; // integer keys first
+            }
+
+            if (aIsInt) {
+                return std::get<int>(a.value) < std::get<int>(b.value);
+            }
+
+            return std::get<std::string>(a.value) < std::get<std::string>(b.value);
+        });
+
+        std::vector<StackValue> keyValues;
+        keyValues.reserve(keys.size());
+        for (const auto& key : keys) {
+            if (std::holds_alternative<int>(key.value)) {
+                keyValues.emplace_back(std::get<int>(key.value));
+            } else {
+                keyValues.emplace_back(std::get<std::string>(key.value));
+            }
+        }
+
+        st.push(std::make_shared<EzTable>(std::move(keyValues)));
+        return ControlSignal::None;
+    });
+
+    // ( table key -- table )
+    registerNativeWord("table-del", 2, [requireKey](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue keyV = st.pop();
+        StackValue tableV = st.pop();
+
+        auto& table = expectTable(tableV, "[ERROR]: table-del: expected table");
+        const EzTableKey key = requireKey(keyV, "[ERROR]: table-del");
+        table.entries.erase(key);
+        st.push(tableV);
+        return ControlSignal::None;
+    });
 }
 
 void Interpreter::printVariant(const StackValue& value) {

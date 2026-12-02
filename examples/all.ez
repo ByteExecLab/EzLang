@@ -1,4 +1,4 @@
-#"std/std_math.ez"
+#"../std/std_math.ez"
 
 "== EzLang Tour ==" sys-write-line
 

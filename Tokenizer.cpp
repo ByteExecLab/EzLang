@@ -210,17 +210,54 @@ std::vector<Token> Tokenizer::tokenize() {
                 const size_t startColumn = m_column - 1;
 
                 buf.clear();
+                bool terminated = false;
 
-                while (peek().has_value() && peek().value() != '"') {
+                while (peek().has_value()) {
+                    const char current = peek().value();
+
+                    if (current == '"') {
+                        consume(); // closing quote
+                        terminated = true;
+                        break;
+                    }
+
+                    if (current == '\\') {
+                        consume(); // backslash
+
+                        if (!peek().has_value()) {
+                            break;
+                        }
+
+                        const char escaped = consume();
+                        switch (escaped) {
+                            case 'a':  buf += '\a'; break;
+                            case 'n':  buf += '\n'; break;
+                            case 't':  buf += '\t'; break;
+                            case 'r':  buf += '\r'; break;
+                            case 'b':  buf += '\b'; break;
+                            case 'f':  buf += '\f'; break;
+                            case 'v':  buf += '\v'; break;
+                            case '0':  buf += '\0'; break;
+                            case '\\': buf += '\\'; break;
+                            case '"':  buf += '"';  break;
+                            default:
+                                // Keep unknown escapes verbatim (e.g. Windows paths).
+                                buf += '\\';
+                                buf += escaped;
+                                break;
+                        }
+                        continue;
+                    }
+
                     buf += consume();
                 }
-                if (peek().has_value()) {
-                    consume(); // closing quote
-                    m_tokens.emplace_back(TokenType::STR_LITERAL, buf, startLine, startColumn);
-                    buf.clear();
-                } else {
-                    throwTokenizeError("[LEXER][ERROR]: Unterminated string literal", m_line, m_column);
+
+                if (!terminated) {
+                    throwTokenizeError("[LEXER][ERROR]: Unterminated string literal", startLine, startColumn);
                 }
+
+                m_tokens.emplace_back(TokenType::STR_LITERAL, buf, startLine, startColumn);
+                buf.clear();
                 break;
             }
             // --- Identifiers / keywords / numbers ---

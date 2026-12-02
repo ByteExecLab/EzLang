@@ -3,7 +3,7 @@ project(ezlang)
 
 set(CMAKE_CXX_STANDARD 20)
 
-option(EZLANG_STATIC "Link ezlang statically (mainly for Linux builds)" OFF)
+option(EZLANG_STATIC "Link ezlang fully statically (requires compatible system libraries)" OFF)
 option(EZLANG_BUILD_EXAMPLES "Build host embedding examples" ON)
 option(EZLANG_BUILD_SMOKE_TESTS "Build embedding smoke tests" ON)
 
@@ -57,7 +57,25 @@ endif ()
 function(ezlang_apply_platform_linking target_name)
     if (WIN32)
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-            target_link_options(${target_name} PRIVATE -static -static-libstdc++ -static-libgcc)
+            # Keep the C++ runtime self-contained, but avoid a fully static link
+            # by default: some MinGW distributions ship a UCRT-built
+            # libwinpthread.a that cannot be linked against their msvcrt CRT.
+            # Link libwinpthread dynamically and copy its DLL next to the
+            # executable so it still runs without the toolchain on PATH.
+            target_link_options(${target_name} PRIVATE -static-libstdc++ -static-libgcc)
+
+            if (EZLANG_STATIC)
+                target_link_options(${target_name} PRIVATE -static)
+            else ()
+                get_filename_component(_ezlang_compiler_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+                set(_ezlang_winpthread_dll "${_ezlang_compiler_dir}/libwinpthread-1.dll")
+                if (EXISTS "${_ezlang_winpthread_dll}")
+                    add_custom_command(TARGET ${target_name} POST_BUILD
+                            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                            "${_ezlang_winpthread_dll}"
+                            "$<TARGET_FILE_DIR:${target_name}>")
+                endif ()
+            endif ()
         endif ()
     elseif (UNIX)
         if (EZLANG_STATIC)

@@ -1393,6 +1393,15 @@ private:
     void executeStructEnd();
 
     /**
+     * @brief Registers the built-in table/array helper words.
+     *
+     * These are pure data operations available to every runtime without a
+     * separate native registrar. They complement the core `array-*` and
+     * `struct-*` keywords.
+     */
+    void registerCollectionWords();
+
+    /**
      * @brief Computes the length of an array on the stack and pushes the result.
      *
      * The `executeArrayLen` function is responsible for calculating the size of an array

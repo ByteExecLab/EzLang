@@ -1,0 +1,19 @@
+[ 1 2 3 ]
+dup 4 array-push
+dup array-len print
+dup 3 array-get print
+dup array-pop print
+dup array-len print
+dup 0 array-del
+array-len print
+drop
+drop
+
+{ "a" 1 "b" 2 }
+dup table-len print
+dup "a" table-has print
+dup "z" table-has print
+dup table-keys array-len print
+"a" table-del
+dup table-len print
+drop

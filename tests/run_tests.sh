@@ -25,7 +25,8 @@ for ez in "$TEST_DIR"/*.ez; do
     echo "==> $name"
 
     actual="$(mktemp)"
-    if ! "$EZLANG_EXE" "$ez" >"$actual" 2>&1; then
+    # Normalize CRLF so Windows builds compare cleanly with LF expected outputs.
+    if ! "$EZLANG_EXE" "$ez" 2>&1 | tr -d '\r' >"$actual"; then
         echo "  [FAIL] Interpreter exited with non-zero status"
         echo "  [stderr/stdout]:"
         sed 's/^/    /' "$actual"

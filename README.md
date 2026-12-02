@@ -55,7 +55,7 @@ For a minimal embedding example, see [examples/embed_basic.cpp](/examples/embed_
 - `int`
 - `double`
 - `bool`
-- `string`
+- `string` (supports `\a`, `\n`, `\t`, `\r`, `\b`, `\f`, `\v`, `\0`, `\\`, and `\"` escapes)
 - `nil`
 - tables
 - userdata
@@ -162,6 +162,53 @@ Notes:
 - array indexing is currently 0-based
 - struct literals currently use alternating key/value items
 - `array-get`, `array-set`, `struct-get`, `struct-set`, and `.` are thin table helpers
+
+Built-in collection words:
+
+| Word | Stack effect | Notes |
+| --- | --- | --- |
+| `array-len` | `( table -- int )` | counts integer-keyed entries |
+| `array-get` | `( table index -- value )` | errors when out of range |
+| `array-set` | `( table index value -- table )` | index must already exist |
+| `array-push` | `( table value -- table )` | appends at the next integer key |
+| `array-pop` | `( table -- value )` | removes and returns the last element |
+| `array-del` | `( table index -- table )` | idempotent |
+| `table-len` | `( table -- int )` | counts all entries |
+| `table-has` | `( table key -- bool )` | key may be `int` or `string` |
+| `table-keys` | `( table -- array )` | keys sorted ints first, then strings |
+| `table-del` | `( table key -- table )` | idempotent |
+
+Example:
+
+```ezlang
+[ 10 20 ]
+dup 30 array-push
+dup array-len print      ; 3
+dup array-pop print      ; 30
+drop
+
+{ "name" "EzLang" }
+dup "name" table-has print   ; 1
+dup table-keys array-len print drop
+```
+
+## Standard Library
+
+The CLI registers `sys-read-line`, `sys-read-int`, `sys-read-float`, `sys-write`,
+and `sys-write-line` from `std/StdIo.cpp`.
+
+Pure script helpers live in `std/` and are loaded with an include:
+
+```ezlang
+#"std/std_math.ez"
+
+0 5 - abs print
+3 7 max print
+2 10 pow print
+```
+
+`std/std_math.ez` currently provides `abs`, `min`, `max`, `clamp`, `sign`,
+`square`, `cube`, `is-even`, `is-odd`, `pow`, `gcd`, `lcm`, and `factorial`.
 
 ---
 
@@ -288,6 +335,8 @@ This keeps embedding safe and host-controlled instead of forcing direct disk acc
 cmake -S . -B build
 cmake --build build --config Release
 ```
+
+On Windows MinGW builds, the C++ runtime is linked statically and `libwinpthread-1.dll` is copied next to the executable. Use `-DEZLANG_STATIC=ON` to request a fully static link if your toolchain supports it; some bundled MinGW toolchains ship an incompatible static `libwinpthread.a`.
 
 ### Run
 
