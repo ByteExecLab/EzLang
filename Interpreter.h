@@ -155,7 +155,11 @@ public:
 
     void setRuntimeLimits(size_t instructionBudget,
                           size_t maxCallDepth,
-                          std::function<bool()> cancelRequested = {});
+                          std::function<bool()> cancelRequested = {},
+                          size_t maxStackDepth = std::numeric_limits<size_t>::max(),
+                          size_t maxTableEntries = std::numeric_limits<size_t>::max(),
+                          size_t maxStringBytes = std::numeric_limits<size_t>::max(),
+                          size_t maxAllocationBudget = std::numeric_limits<size_t>::max());
     void resetRuntimeCounters();
 
     /**
@@ -1884,6 +1888,40 @@ private:
     void ensureStackSize(size_t needed, const std::string& opName) const;
 
     /**
+     * @brief Ensures a table can accept additional entries without exceeding the configured limit.
+     *
+     * @param currentEntries The current number of entries in the table.
+     * @param additional The number of entries about to be added.
+     * @param opName The operation name used in the error message.
+     *
+     * @throws std::runtime_error If the table entry limit would be exceeded.
+     */
+    void ensureTableCapacity(size_t currentEntries, size_t additional, const std::string& opName) const;
+
+    /**
+     * @brief Ensures a string is within the configured per-string byte limit.
+     *
+     * @param bytes The string length in bytes.
+     * @param opName The operation name used in the error message.
+     *
+     * @throws std::runtime_error If the string limit would be exceeded.
+     */
+    void ensureStringBytes(size_t bytes, const std::string& opName) const;
+
+    /**
+     * @brief Charges allocation units against the per-execution allocation budget.
+     *
+     * The budget is a high-water mark for runtime-created containers, entries,
+     * and concatenated string bytes. It is reset by `resetRuntimeCounters()`.
+     *
+     * @param units The number of units to charge.
+     * @param opName The operation name used in the error message.
+     *
+     * @throws std::runtime_error If the allocation budget would be exceeded.
+     */
+    void chargeAllocation(size_t units, const std::string& opName);
+
+    /**
      * Retrieves the current token being processed by the interpreter.
      *
      * This method returns the token at the current position in the sequence of
@@ -2085,6 +2123,11 @@ private:
     size_t m_instructionCount = 0;
     size_t m_maxCallDepth = 256;
     size_t m_callDepth = 0;
+    size_t m_maxStackDepth = std::numeric_limits<size_t>::max();
+    size_t m_maxTableEntries = std::numeric_limits<size_t>::max();
+    size_t m_maxStringBytes = std::numeric_limits<size_t>::max();
+    size_t m_maxAllocationBudget = std::numeric_limits<size_t>::max();
+    size_t m_allocationUsed = 0;
     std::function<bool()> m_cancelRequested;
 };
 

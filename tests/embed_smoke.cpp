@@ -174,6 +174,142 @@ int main() {
         require(recurResult.error->message.find("Maximum call depth exceeded") != std::string::npos,
                 "recur should fail because of max call depth");
 
+        const auto stackLimitProgram = engine.compile(R"(
+            word blowStack 0
+                1
+                while 1 do
+                    dup
+                end
+            end
+        )", "embed_smoke_stack_limit.ez");
+
+        EzRuntime stackLimitRuntime = engine.createRuntime(stackLimitProgram, EzRuntimeLimits{
+            .instructionBudget = 10000,
+            .maxCallDepth = 32,
+            .cancelRequested = {},
+            .maxStackDepth = 16,
+            .maxTableEntries = 128,
+            .maxStringBytes = 1024,
+            .maxAllocationBudget = 10000
+        });
+
+        const auto stackLimitResult = stackLimitRuntime.pcallWord("blowStack");
+        require(!stackLimitResult.ok, "blowStack should fail under max stack depth");
+        require(stackLimitResult.error.has_value(), "stack limit failure should include an error");
+        require(stackLimitResult.error->message.find("Stack depth limit exceeded") != std::string::npos,
+                "blowStack should fail because of max stack depth");
+
+        const auto tableLimitProgram = engine.compile(R"(
+            word blowTable 0
+                [ ]
+                while 1 do
+                    1 array-push
+                end
+            end
+        )", "embed_smoke_table_limit.ez");
+
+        EzRuntime tableLimitRuntime = engine.createRuntime(tableLimitProgram, EzRuntimeLimits{
+            .instructionBudget = 10000,
+            .maxCallDepth = 32,
+            .cancelRequested = {},
+            .maxStackDepth = 64,
+            .maxTableEntries = 4,
+            .maxStringBytes = 1024,
+            .maxAllocationBudget = 10000
+        });
+
+        const auto tableLimitResult = tableLimitRuntime.pcallWord("blowTable");
+        require(!tableLimitResult.ok, "blowTable should fail under max table entries");
+        require(tableLimitResult.error.has_value(), "table limit failure should include an error");
+        require(tableLimitResult.error->message.find("table entry limit exceeded") != std::string::npos,
+                "blowTable should fail because of max table entries");
+
+        const auto literalLimitProgram = engine.compile(R"(
+            word blowLiteral 0
+                [ 1 2 3 4 5 ]
+            end
+        )", "embed_smoke_literal_limit.ez");
+
+        EzRuntime literalLimitRuntime = engine.createRuntime(literalLimitProgram, EzRuntimeLimits{
+            .instructionBudget = 1000,
+            .maxCallDepth = 32,
+            .cancelRequested = {},
+            .maxStackDepth = 64,
+            .maxTableEntries = 4,
+            .maxStringBytes = 1024,
+            .maxAllocationBudget = 10000
+        });
+
+        const auto literalLimitResult = literalLimitRuntime.pcallWord("blowLiteral");
+        require(!literalLimitResult.ok, "blowLiteral should fail under max table entries");
+        require(literalLimitResult.error.has_value(), "literal limit failure should include an error");
+        require(literalLimitResult.error->message.find("table entry limit exceeded") != std::string::npos,
+                "blowLiteral should fail because of max table entries");
+
+        EzRuntime budgetLimitRuntime = engine.createRuntime(tableLimitProgram, EzRuntimeLimits{
+            .instructionBudget = 10000,
+            .maxCallDepth = 32,
+            .cancelRequested = {},
+            .maxStackDepth = 64,
+            .maxTableEntries = 1000,
+            .maxStringBytes = 1024,
+            .maxAllocationBudget = 5
+        });
+
+        const auto budgetLimitResult = budgetLimitRuntime.pcallWord("blowTable");
+        require(!budgetLimitResult.ok, "blowTable should fail under the allocation budget");
+        require(budgetLimitResult.error.has_value(), "allocation budget failure should include an error");
+        require(budgetLimitResult.error->message.find("allocation budget exceeded") != std::string::npos,
+                "blowTable should fail because of the allocation budget");
+
+        const auto stringLimitProgram = engine.compile(R"(
+            word blowString 0
+                "x"
+                while 1 do
+                    dup +
+                end
+            end
+        )", "embed_smoke_string_limit.ez");
+
+        EzRuntime stringLimitRuntime = engine.createRuntime(stringLimitProgram, EzRuntimeLimits{
+            .instructionBudget = 10000,
+            .maxCallDepth = 32,
+            .cancelRequested = {},
+            .maxStackDepth = 64,
+            .maxTableEntries = 128,
+            .maxStringBytes = 8,
+            .maxAllocationBudget = 10000
+        });
+
+        const auto stringLimitResult = stringLimitRuntime.pcallWord("blowString");
+        require(!stringLimitResult.ok, "blowString should fail under max string bytes");
+        require(stringLimitResult.error.has_value(), "string limit failure should include an error");
+        require(stringLimitResult.error->message.find("string size limit exceeded") != std::string::npos,
+                "blowString should fail because of max string bytes");
+
+        const auto budgetResetProgram = engine.compile(R"(
+            word makeTwo 0
+                [ ]
+                1 array-push
+                2 array-push
+            end
+        )", "embed_smoke_budget_reset.ez");
+
+        EzRuntime budgetResetRuntime = engine.createRuntime(budgetResetProgram, EzRuntimeLimits{
+            .instructionBudget = 1000,
+            .maxCallDepth = 32,
+            .cancelRequested = {},
+            .maxStackDepth = 64,
+            .maxTableEntries = 16,
+            .maxStringBytes = 1024,
+            .maxAllocationBudget = 2
+        });
+
+        require(budgetResetRuntime.pcallWord("makeTwo").ok,
+                "first allocation-budget call should fit within the budget");
+        require(budgetResetRuntime.pcallWord("makeTwo").ok,
+                "allocation budget should reset between calls");
+
         const auto startupFailProgram = engine.compile(R"(
             missing-at-startup
         )", "embed_smoke_startup_fail.ez");

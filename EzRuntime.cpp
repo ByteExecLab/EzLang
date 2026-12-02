@@ -156,7 +156,15 @@ const Interpreter& EzRuntime::rawInterpreter() const {
 }
 
 void EzRuntime::applyRuntimeLimits() {
-    m_interpreter.setRuntimeLimits(m_limits.instructionBudget, m_limits.maxCallDepth, m_limits.cancelRequested);
+    m_interpreter.setRuntimeLimits(
+        m_limits.instructionBudget,
+        m_limits.maxCallDepth,
+        m_limits.cancelRequested,
+        m_limits.maxStackDepth,
+        m_limits.maxTableEntries,
+        m_limits.maxStringBytes,
+        m_limits.maxAllocationBudget
+    );
 }
 
 void EzRuntime::prepareExecution() {

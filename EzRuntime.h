@@ -15,6 +15,10 @@ struct EzRuntimeLimits {
     size_t instructionBudget = std::numeric_limits<size_t>::max();
     size_t maxCallDepth = 256;
     std::function<bool()> cancelRequested;
+    size_t maxStackDepth = 1024;
+    size_t maxTableEntries = 10000;
+    size_t maxStringBytes = 1024 * 1024; // 1 MiB per string
+    size_t maxAllocationBudget = 100000; // aggregate per initialize/call cycle
 };
 
 struct EzCallResult {

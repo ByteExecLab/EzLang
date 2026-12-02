@@ -274,6 +274,10 @@ struct EzRuntimeLimits {
     size_t instructionBudget = std::numeric_limits<size_t>::max();
     size_t maxCallDepth = 256;
     std::function<bool()> cancelRequested;
+    size_t maxStackDepth = 1024;
+    size_t maxTableEntries = 10000;
+    size_t maxStringBytes = 1024 * 1024;
+    size_t maxAllocationBudget = 100000;
 };
 ```
 
@@ -282,6 +286,14 @@ Fields:
 - `instructionBudget`: maximum executed tokens/instructions per initialize/call cycle
 - `maxCallDepth`: maximum nested user-word depth
 - `cancelRequested`: optional host callback; return `true` to cancel execution
+- `maxStackDepth`: maximum number of values on the interpreter stack
+- `maxTableEntries`: maximum entries in any single array or table
+- `maxStringBytes`: maximum length of any single string value
+- `maxAllocationBudget`: aggregate runtime-created units per initialize/call cycle; table entries and concatenated string bytes each cost units
+
+Limits are applied before every `initialize()`, `callWord()`, and `pcallWord()`.
+The allocation budget resets for each call cycle, while container and string limits apply to individual values.
+When a limit is exceeded, the protected call returns a runtime `EzError` instead of growing without bound.
 
 ### `EzCallResult`
 
@@ -528,14 +540,18 @@ This is the easiest host-function API to start with.
 ```cpp
 void setRuntimeLimits(size_t instructionBudget,
                       size_t maxCallDepth,
-                      std::function<bool()> cancelRequested = {});
+                      std::function<bool()> cancelRequested = {},
+                      size_t maxStackDepth = std::numeric_limits<size_t>::max(),
+                      size_t maxTableEntries = std::numeric_limits<size_t>::max(),
+                      size_t maxStringBytes = std::numeric_limits<size_t>::max(),
+                      size_t maxAllocationBudget = std::numeric_limits<size_t>::max());
 
 void resetRuntimeCounters();
 ```
 
 `setRuntimeLimits(...)` updates the live interpreter limits.
 
-`resetRuntimeCounters()` resets per-execution counters such as instruction count and call depth.
+`resetRuntimeCounters()` resets per-execution counters such as instruction count, call depth, and the allocation budget.
 
 `EzRuntime` already applies and resets these for normal `initialize()`, `callWord()`, and `pcallWord()` usage.
 

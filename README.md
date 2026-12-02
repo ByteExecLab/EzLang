@@ -223,7 +223,11 @@ auto program = engine.compile(source, "plugin.ez");
 auto runtime = engine.createRuntime(program, EzRuntimeLimits{
     .instructionBudget = 100000,
     .maxCallDepth = 256,
-    .cancelRequested = {}
+    .cancelRequested = {},
+    .maxStackDepth = 1024,
+    .maxTableEntries = 10000,
+    .maxStringBytes = 1024 * 1024,
+    .maxAllocationBudget = 100000
 });
 
 runtime.registerHostFunction(
@@ -248,7 +252,7 @@ auto protectedCall = runtime.pcallWord("tick");
 - `EzEngine`: compiles source into a reusable program chunk
 - `EzRuntime`: owns one interpreter instance and keeps runtime state alive
 - `EzEnvironment`: table-backed global environment, isolated per runtime by default
-- `EzRuntimeLimits`: instruction budget, max call depth, and cancellation hook
+- `EzRuntimeLimits`: instruction budget, max call depth, stack depth, table entry count, string size, aggregate allocation budget, and cancellation hook
 - `EzCallResult`: protected-call result with `ok`, `values`, and optional error
 
 ### Host Integration Features
@@ -260,6 +264,19 @@ auto protectedCall = runtime.pcallWord("tick");
 - protect top-level startup with `pcallInitialize(...)`
 - call script words repeatedly with `callWord(...)`
 - catch script failures without exceptions escaping the host by using `pcallWord(...)`
+
+### Resource Limits
+
+`EzRuntimeLimits` bounds both CPU and memory growth:
+
+- `instructionBudget` and `maxCallDepth` stop runaway execution and recursion
+- `maxStackDepth` bounds the value stack
+- `maxTableEntries` bounds any single array or table
+- `maxStringBytes` bounds any single string
+- `maxAllocationBudget` bounds aggregate runtime-created table entries and concatenated string bytes per call cycle
+- `cancelRequested` lets the host stop execution cooperatively
+
+Exceeding a limit produces a normal runtime error through `pcallInitialize(...)` or `pcallWord(...)`, so runaway scripts reach a deterministic failure instead of growing without bound.
 
 ### Global Environments
 

@@ -11,12 +11,30 @@
 #include <vector>
 #include "Interpreter.h"
 
+void Stack::setMaxDepth(const size_t maxDepth) {
+    m_maxDepth = maxDepth;
+}
+
+size_t Stack::maxDepth() const {
+    return m_maxDepth;
+}
+
+void Stack::ensureCapacity(const size_t additional) const {
+    if (m_stack.size() > m_maxDepth || additional > m_maxDepth - m_stack.size()) {
+        throw std::runtime_error(
+            "[ERROR]: Stack depth limit exceeded (max " +
+            std::to_string(m_maxDepth) + ")"
+        );
+    }
+}
+
 /**
  * Pushes a value onto the stack.
  *
  * @param value The value to be pushed onto the stack. It can be either an integer or a string.
  */
 void Stack::push(const StackValue& value) {
+    ensureCapacity(1);
     m_stack.push(value);
 }
 
@@ -29,6 +47,8 @@ void Stack::dup() {
     if (m_stack.empty()) {
         throw std::runtime_error("[Stack::dup]: Stack must have at least one element to dup");
     }
+
+    ensureCapacity(1);
 
     // top: does leave an element on the stack
     const auto value = m_stack.top();
@@ -64,6 +84,8 @@ void Stack::over() {
         throw std::runtime_error("[Stack::over]: Stack must have at least 2 elements to over");
     }
 
+    ensureCapacity(1);
+
     const auto top = m_stack.top(); m_stack.pop();
     const auto second = m_stack.top();
     m_stack.push(top);
@@ -82,6 +104,8 @@ void Stack::tuck() {
     if (m_stack.size() < 2) {
         throw std::runtime_error("[Stack::tuck]: Stack must have at least 2 elements to tuck");
     }
+
+    ensureCapacity(1);
 
     const auto top = m_stack.top(); m_stack.pop();
     const auto second = m_stack.top(); m_stack.pop();

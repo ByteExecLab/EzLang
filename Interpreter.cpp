@@ -189,6 +189,9 @@ void Interpreter::registerCollectionWords() {
 
         auto& table = expectTable(tableV, "[ERROR]: array-push: expected table");
 
+        I.ensureTableCapacity(table.entries.size(), 1, "array-push");
+        I.chargeAllocation(1, "array-push");
+
         int nextIndex = 0;
         for (const auto& [key, _] : table.entries) {
             if (std::holds_alternative<int>(key.value)) {
@@ -279,6 +282,9 @@ void Interpreter::registerCollectionWords() {
         const StackValue tableV = st.pop();
 
         const auto& table = expectTable(tableV, "[ERROR]: table-keys: expected table");
+
+        I.ensureTableCapacity(0, table.entries.size(), "table-keys");
+        I.chargeAllocation(table.entries.size(), "table-keys");
 
         std::vector<EzTableKey> keys;
         keys.reserve(table.entries.size());
@@ -538,6 +544,10 @@ void Interpreter::executePrint() {
 }
 
 void Interpreter::executePush(const StackValue &value) {
+    if (const auto* text = std::get_if<std::string>(&value)) {
+        ensureStringBytes(text->size(), "string value");
+    }
+
     m_stack.push(value);
 }
 
@@ -648,6 +658,16 @@ void Interpreter::executeBinary(const TokenType tokenType) {
             if (std::holds_alternative<std::string>(l_value) && std::holds_alternative<std::string>(r_value)) {
                 const auto& a = std::get<std::string>(l_value);
                 const auto& b = std::get<std::string>(r_value);
+
+                if (a.size() > m_maxStringBytes || b.size() > m_maxStringBytes - a.size()) {
+                    throw std::runtime_error(
+                        "[ERROR]: +: string size limit exceeded (max " +
+                        std::to_string(m_maxStringBytes) + " bytes)"
+                    );
+                }
+
+                const size_t combined = a.size() + b.size();
+                chargeAllocation(combined, "+");
                 result = a + b;
             }
 
@@ -1026,15 +1046,56 @@ Stack &Interpreter::stack() {
 
 void Interpreter::setRuntimeLimits(const size_t instructionBudget,
                                    const size_t maxCallDepth,
-                                   std::function<bool()> cancelRequested) {
+                                   std::function<bool()> cancelRequested,
+                                   const size_t maxStackDepth,
+                                   const size_t maxTableEntries,
+                                   const size_t maxStringBytes,
+                                   const size_t maxAllocationBudget) {
     m_instructionBudget = instructionBudget;
     m_maxCallDepth = maxCallDepth;
     m_cancelRequested = std::move(cancelRequested);
+    m_maxStackDepth = maxStackDepth;
+    m_maxTableEntries = maxTableEntries;
+    m_maxStringBytes = maxStringBytes;
+    m_maxAllocationBudget = maxAllocationBudget;
+    m_stack.setMaxDepth(maxStackDepth);
 }
 
 void Interpreter::resetRuntimeCounters() {
     m_instructionCount = 0;
     m_callDepth = 0;
+    m_allocationUsed = 0;
+}
+
+void Interpreter::ensureTableCapacity(const size_t currentEntries,
+                                      const size_t additional,
+                                      const std::string& opName) const {
+    if (additional > m_maxTableEntries || currentEntries > m_maxTableEntries - additional) {
+        throw std::runtime_error(
+            "[ERROR]: " + opName + ": table entry limit exceeded (max " +
+            std::to_string(m_maxTableEntries) + ")"
+        );
+    }
+}
+
+void Interpreter::ensureStringBytes(const size_t bytes, const std::string& opName) const {
+    if (bytes > m_maxStringBytes) {
+        throw std::runtime_error(
+            "[ERROR]: " + opName + ": string size limit exceeded (max " +
+            std::to_string(m_maxStringBytes) + " bytes)"
+        );
+    }
+}
+
+void Interpreter::chargeAllocation(const size_t units, const std::string& opName) {
+    if (units > m_maxAllocationBudget || m_allocationUsed > m_maxAllocationBudget - units) {
+        throw std::runtime_error(
+            "[ERROR]: " + opName + ": allocation budget exceeded (max " +
+            std::to_string(m_maxAllocationBudget) + " units)"
+        );
+    }
+
+    m_allocationUsed += units;
 }
 
 void Interpreter::pushUserData(std::shared_ptr<void> handle, std::string typeName) {
@@ -1186,6 +1247,9 @@ void Interpreter::executeArrayEnd() {
     }
 
     const size_t count = m_stack.size() - startSize;
+    ensureTableCapacity(0, count, "array literal");
+    chargeAllocation(count, "array literal");
+
     std::vector<StackValue> elements;
     elements.reserve(count);
 
@@ -1211,6 +1275,17 @@ bool Interpreter::hasWord(const std::string &name) const {
 
 std::vector<StackValue> Interpreter::callWord(const std::string &name, const std::vector<StackValue> &args) {
     const size_t stackBase = m_stack.size();
+    const size_t arrayMarkDepth = m_arrayMarks.size();
+    const size_t structMarkDepth = m_structMarks.size();
+
+    const auto restoreMarks = [&]() {
+        if (m_arrayMarks.size() > arrayMarkDepth) {
+            m_arrayMarks.resize(arrayMarkDepth);
+        }
+        if (m_structMarks.size() > structMarkDepth) {
+            m_structMarks.resize(structMarkDepth);
+        }
+    };
 
     for (const auto& arg : args) {
         m_stack.push(arg);
@@ -1240,16 +1315,19 @@ std::vector<StackValue> Interpreter::callWord(const std::string &name, const std
         }
 
         std::reverse(outputs.begin(), outputs.end());
+        restoreMarks();
         return outputs;
     } catch (const EzException&) {
         while (m_stack.size() > stackBase) {
             m_stack.pop();
         }
+        restoreMarks();
         throw;
     } catch (const std::runtime_error& e) {
         while (m_stack.size() > stackBase) {
             m_stack.pop();
         }
+        restoreMarks();
         throw makeRuntimeException(e.what());
     }
 }
@@ -1273,6 +1351,10 @@ void Interpreter::executeStructEnd() {
     if (count % 2 != 0) {
         throw std::runtime_error("[ERROR]: Struct literal expects key/value pairs (even number of stack items)");
     }
+
+    const size_t fieldCount = count / 2;
+    ensureTableCapacity(0, fieldCount, "struct literal");
+    chargeAllocation(fieldCount, "struct literal");
 
     EzTable obj;
 
@@ -1396,7 +1478,13 @@ void Interpreter::executeStructSet() {
     auto key = std::get<std::string>(keyV);
     auto& obj = expectTable(objV, "[ERROR]: struct-set expects table under key/value");
 
-    obj.entries[EzTableKey{std::move(key)}] = std::make_shared<StackValue>(std::move(valueV));
+    EzTableKey tableKey{std::move(key)};
+    if (!obj.entries.contains(tableKey)) {
+        ensureTableCapacity(obj.entries.size(), 1, "struct-set");
+        chargeAllocation(1, "struct-set");
+    }
+
+    obj.entries[std::move(tableKey)] = std::make_shared<StackValue>(std::move(valueV));
 
     m_stack.push(objV);
 }

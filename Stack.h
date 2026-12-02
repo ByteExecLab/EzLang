@@ -1,5 +1,6 @@
 #ifndef STACK_H
 #define STACK_H
+#include <limits>
 #include <stack>
 #include <string>
 #include <variant>
@@ -9,8 +10,29 @@
 class Stack {
 private:
     std::stack<StackValue> m_stack;
+    size_t m_maxDepth = std::numeric_limits<size_t>::max();
+
+    /**
+     * @brief Verifies that the stack can accept `additional` more values.
+     *
+     * @throws std::runtime_error If the configured depth limit would be exceeded.
+     */
+    void ensureCapacity(size_t additional) const;
 
 public:
+    /**
+     * @brief Sets the maximum number of values this stack may hold.
+     *
+     * A value of `std::numeric_limits<size_t>::max()` disables the limit.
+     */
+    void setMaxDepth(size_t maxDepth);
+
+    /**
+     * @brief Returns the current maximum stack depth.
+     */
+    [[nodiscard]]
+    size_t maxDepth() const;
+
     /**
      * Checks if the stack is empty.
      *
