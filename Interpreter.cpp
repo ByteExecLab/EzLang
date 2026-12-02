@@ -1,17 +1,85 @@
 #include "Interpreter.h"
 
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <map>
+#include <sstream>
 #include <utility>
 #include <variant>
 #include <type_traits>
 #include <iomanip> // for std::setw, std::left
 
+#include "EzError.h"
 #include "Utils.h"
 
-Interpreter::Interpreter(std::vector<Token> tokens, Stack stack, std::string source)
-    : m_source(std::move(source)), m_stack(std::move(stack)), m_tokens(std::move(tokens)), m_memory(1024) {
+namespace {
+    EzEnvironmentPtr findEnvironmentWithBinding(const EzEnvironmentPtr& env, const std::string& name) {
+        for (auto current = env; current; current = current->parent) {
+            if (!current->table) {
+                continue;
+            }
+
+            if (current->table->entries.contains(EzTableKey{name})) {
+                return current;
+            }
+        }
+
+        return nullptr;
+    }
+
+    std::shared_ptr<StackValue> findEnvironmentBinding(const EzEnvironmentPtr& env, const std::string& name) {
+        if (const auto owner = findEnvironmentWithBinding(env, name)) {
+            return owner->table->entries.at(EzTableKey{name});
+        }
+
+        return {};
+    }
+
+    const EzTable& expectTable(const StackValue& value, const char* message) {
+        if (!std::holds_alternative<EzTablePtr>(value)) {
+            throw std::runtime_error(message);
+        }
+
+        const auto& table = std::get<EzTablePtr>(value);
+        if (!table) {
+            throw std::runtime_error(message);
+        }
+
+        return *table;
+    }
+
+    EzTable& expectTable(StackValue& value, const char* message) {
+        if (!std::holds_alternative<EzTablePtr>(value)) {
+            throw std::runtime_error(message);
+        }
+
+        const auto& table = std::get<EzTablePtr>(value);
+        if (!table) {
+            throw std::runtime_error(message);
+        }
+
+        return *table;
+    }
+}
+
+Interpreter::Interpreter(std::vector<Token> tokens,
+                         Stack stack,
+                         std::string source,
+                         std::string moduleName,
+                         EzEnvironmentPtr globalEnv)
+    : m_source(std::move(source)),
+      m_stack(std::move(stack)),
+      m_tokens(std::move(tokens)),
+      m_moduleName(std::move(moduleName)),
+      m_globalEnv(std::move(globalEnv)) {
+
+    if (!m_globalEnv) {
+        m_globalEnv = std::make_shared<EzEnvironment>();
+    }
+    if (!m_globalEnv->table) {
+        m_globalEnv->table = std::make_shared<EzTable>();
+    }
 
     // Global frame
     m_frames.emplace_back();
@@ -96,6 +164,169 @@ Interpreter::Interpreter(std::vector<Token> tokens, Stack stack, std::string sou
         {TokenType::STRUCT_SET,    [this]() { executeStructSet(); }},
         {TokenType::STRUCT_ACCESS, [this]() { executeStructAccess(); }},
     };
+
+    registerCollectionWords();
+}
+
+void Interpreter::registerCollectionWords() {
+    auto requireKey = [](const StackValue& value, const char* who) -> EzTableKey {
+        if (std::holds_alternative<int>(value)) {
+            return EzTableKey{std::get<int>(value)};
+        }
+
+        if (std::holds_alternative<std::string>(value)) {
+            return EzTableKey{std::get<std::string>(value)};
+        }
+
+        throw std::runtime_error(std::string(who) + ": expected int or string key");
+    };
+
+    // ( table value -- table )
+    registerNativeWord("array-push", 2, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue valueV = st.pop();
+        StackValue tableV = st.pop();
+
+        auto& table = expectTable(tableV, "[ERROR]: array-push: expected table");
+
+        int nextIndex = 0;
+        for (const auto& [key, _] : table.entries) {
+            if (std::holds_alternative<int>(key.value)) {
+                const int candidate = std::get<int>(key.value) + 1;
+                if (candidate > nextIndex) {
+                    nextIndex = candidate;
+                }
+            }
+        }
+
+        table.entries[EzTableKey{nextIndex}] = std::make_shared<StackValue>(valueV);
+        st.push(tableV);
+        return ControlSignal::None;
+    });
+
+    // ( table -- value )
+    registerNativeWord("array-pop", 1, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        StackValue tableV = st.pop();
+
+        auto& table = expectTable(tableV, "[ERROR]: array-pop: expected table");
+
+        int maxIndex = 0;
+        bool found = false;
+        for (const auto& [key, _] : table.entries) {
+            if (!std::holds_alternative<int>(key.value)) {
+                continue;
+            }
+
+            const int index = std::get<int>(key.value);
+            if (!found || index > maxIndex) {
+                maxIndex = index;
+                found = true;
+            }
+        }
+
+        if (!found) {
+            throw std::runtime_error("[ERROR]: array-pop: array is empty");
+        }
+
+        const StackValue value = *table.entries.at(EzTableKey{maxIndex});
+        table.entries.erase(EzTableKey{maxIndex});
+        st.push(value);
+        return ControlSignal::None;
+    });
+
+    // ( table index -- table )
+    registerNativeWord("array-del", 2, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue indexV = st.pop();
+        StackValue tableV = st.pop();
+
+        if (!std::holds_alternative<int>(indexV)) {
+            throw std::runtime_error("[ERROR]: array-del: expected int index");
+        }
+
+        auto& table = expectTable(tableV, "[ERROR]: array-del: expected table");
+        table.entries.erase(EzTableKey{std::get<int>(indexV)});
+        st.push(tableV);
+        return ControlSignal::None;
+    });
+
+    // ( table -- int )
+    registerNativeWord("table-len", 1, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue tableV = st.pop();
+
+        const auto& table = expectTable(tableV, "[ERROR]: table-len: expected table");
+        st.push(static_cast<int>(table.entries.size()));
+        return ControlSignal::None;
+    });
+
+    // ( table key -- bool )
+    registerNativeWord("table-has", 2, [requireKey](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue keyV = st.pop();
+        const StackValue tableV = st.pop();
+
+        const auto& table = expectTable(tableV, "[ERROR]: table-has: expected table");
+        const EzTableKey key = requireKey(keyV, "[ERROR]: table-has");
+        st.push(table.entries.contains(key) ? 1 : 0);
+        return ControlSignal::None;
+    });
+
+    // ( table -- array )
+    registerNativeWord("table-keys", 1, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue tableV = st.pop();
+
+        const auto& table = expectTable(tableV, "[ERROR]: table-keys: expected table");
+
+        std::vector<EzTableKey> keys;
+        keys.reserve(table.entries.size());
+        for (const auto& [key, _] : table.entries) {
+            keys.push_back(key);
+        }
+
+        std::sort(keys.begin(), keys.end(), [](const EzTableKey& a, const EzTableKey& b) {
+            const bool aIsInt = std::holds_alternative<int>(a.value);
+            const bool bIsInt = std::holds_alternative<int>(b.value);
+
+            if (aIsInt != bIsInt) {
+                return aIsInt; // integer keys first
+            }
+
+            if (aIsInt) {
+                return std::get<int>(a.value) < std::get<int>(b.value);
+            }
+
+            return std::get<std::string>(a.value) < std::get<std::string>(b.value);
+        });
+
+        std::vector<StackValue> keyValues;
+        keyValues.reserve(keys.size());
+        for (const auto& key : keys) {
+            if (std::holds_alternative<int>(key.value)) {
+                keyValues.emplace_back(std::get<int>(key.value));
+            } else {
+                keyValues.emplace_back(std::get<std::string>(key.value));
+            }
+        }
+
+        st.push(std::make_shared<EzTable>(std::move(keyValues)));
+        return ControlSignal::None;
+    });
+
+    // ( table key -- table )
+    registerNativeWord("table-del", 2, [requireKey](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue keyV = st.pop();
+        StackValue tableV = st.pop();
+
+        auto& table = expectTable(tableV, "[ERROR]: table-del: expected table");
+        const EzTableKey key = requireKey(keyV, "[ERROR]: table-del");
+        table.entries.erase(key);
+        st.push(tableV);
+        return ControlSignal::None;
+    });
 }
 
 void Interpreter::printVariant(const StackValue& value) {
@@ -134,11 +365,11 @@ bool Interpreter::toBool(const StackValue &v) {
 
 double Interpreter::toDouble(const StackValue &v) {
     if (std::holds_alternative<int>(v)) {
-        return static_cast<double>(std::get<int>(v));
+        return std::get<int>(v);
     }
 
     if (std::holds_alternative<double>(v)) {
-        return static_cast<double>(std::get<double>(v));
+        return std::get<double>(v);
     }
 
     if (std::holds_alternative<bool>(v)) {
@@ -246,32 +477,6 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
             ", column " + std::to_string(unclosed.startToken.column)
         );
     }
-}
-
-
-void Interpreter::printRuntimeErrorContext(const size_t line , const size_t column) const {
-    size_t idx = 0;
-    size_t currentLine = 1;
-
-    // Find start of the given line
-    while (currentLine < line && idx < m_source.size()) {
-        if (m_source[idx] == '\n') {
-            currentLine++;
-        }
-        idx++;
-    }
-
-    const size_t line_start = idx;
-    while (idx < m_source.size() && m_source[idx] != '\n') {
-        idx++;
-    }
-    const size_t line_end = idx;
-
-    const std::string lineStr = m_source.substr(line_start, line_end - line_start);
-    std::cerr << "    " << lineStr << "\n";
-    std::cerr << "    ";
-    for (size_t i = 1; i < column; ++i) std::cerr << " ";
-    std::cerr << "^\n";
 }
 
 // TODO: Move this to stack class
@@ -473,14 +678,14 @@ void Interpreter::executeBinary(const TokenType tokenType) {
             }
 
             if (bothInt(l_value, r_value)) {
-                int a = std::get<int>(l_value);
-                int b = std::get<int>(r_value);
+                const int a = std::get<int>(l_value);
+                const int b = std::get<int>(r_value);
 
                 // Left - Right
                 result = a - b;
             } else {
-                double a = toDouble(l_value);
-                double b = toDouble(r_value);
+                const double a = toDouble(l_value);
+                const double b = toDouble(r_value);
                 result = a - b;
             }
 
@@ -495,13 +700,13 @@ void Interpreter::executeBinary(const TokenType tokenType) {
             }
 
             if (bothInt(l_value, r_value)) {
-                int a = std::get<int>(l_value);
-                int b = std::get<int>(r_value);
+                const int a = std::get<int>(l_value);
+                const int b = std::get<int>(r_value);
 
                 result = a * b;
             } else {
-                double a = toDouble(l_value);
-                double b = toDouble(r_value);
+                const double a = toDouble(l_value);
+                const double b = toDouble(r_value);
 
                 result = a * b;
             }
@@ -516,8 +721,8 @@ void Interpreter::executeBinary(const TokenType tokenType) {
                 throw std::runtime_error("[ERROR]: Mismatched types for / operation");
             }
 
-            double a = toDouble(l_value);
-            double b = toDouble(r_value);
+            const double a = toDouble(l_value);
+            const double b = toDouble(r_value);
 
             if (b == 0.0) {
                 throw std::runtime_error("[ERROR]: Division by zero");
@@ -702,7 +907,6 @@ void Interpreter::executeWhile() {
     // consume(TokenType::END, "[ERROR]: Expected END after WHILE block");
 
     // Save outer signal so we don't leak inner loop control outwards
-    ControlSignal outerSignal = m_controlSignal;
     m_controlSignal = ControlSignal::None;
 
     while (true) {
@@ -761,21 +965,18 @@ void Interpreter::defineVariable(const bool isConst) {
     const Token nameTok = consume(TokenType::IDENTIFIER, "[INTERPRETER][ERROR]: Expected identifier after const/var");
     const auto& name = std::get<std::string>(nameTok.value);
 
-    if (m_variables.contains(name)) {
+    if (m_globalEnv->table->entries.contains(EzTableKey{name})) {
         throw std::runtime_error("[INTERPRETER][ERROR]: Variable '" + name + "' has already been defined");
     }
 
-    // Pop the initial value from the stack
     const StackValue initial = m_stack.pop();
+    m_globalEnv->table->entries[EzTableKey{name}] = std::make_shared<StackValue>(initial);
 
-    // Allocate memory
-    const uint32_t addr = m_nextAvailableMemoryAddress++;
-    m_memory.write(addr, initial);
-
-    m_variables[name] = VariableData{
-        .address = addr,
-        .isConst = isConst
-    };
+    if (isConst) {
+        m_globalEnv->constNames.insert(name);
+    } else {
+        m_globalEnv->constNames.erase(name);
+    }
 }
 
 void Interpreter::executeDefineConst() {
@@ -792,8 +993,55 @@ void Interpreter::registerNativeWord(const std::string &name, const int arity, s
     m_nativeWords[name] = NativeWord{arity, std::move(fn)};
 }
 
+void Interpreter::registerHostFunction(const std::string& name, const int arity, EzHostFunction fn) {
+    registerNativeWord(name, arity, [arity, fn = std::move(fn)](Interpreter& interpreter) -> ControlSignal {
+        auto& st = interpreter.stack();
+        if (arity > 0 && static_cast<int>(st.size()) < arity) {
+            throw std::runtime_error(
+                "[ERROR]: Host function expects " + std::to_string(arity) +
+                " argument(s), but only " + std::to_string(st.size()) + " present"
+            );
+        }
+
+        std::vector<StackValue> args;
+        args.reserve(arity);
+        for (int i = 0; i < arity; ++i) {
+            args.push_back(st.pop());
+        }
+
+        std::reverse(args.begin(), args.end());
+
+        const auto outputs = fn(args);
+        for (const auto& value : outputs) {
+            st.push(value);
+        }
+
+        return ControlSignal::None;
+    });
+}
+
 Stack &Interpreter::stack() {
     return m_stack;
+}
+
+void Interpreter::setRuntimeLimits(const size_t instructionBudget,
+                                   const size_t maxCallDepth,
+                                   std::function<bool()> cancelRequested) {
+    m_instructionBudget = instructionBudget;
+    m_maxCallDepth = maxCallDepth;
+    m_cancelRequested = std::move(cancelRequested);
+}
+
+void Interpreter::resetRuntimeCounters() {
+    m_instructionCount = 0;
+    m_callDepth = 0;
+}
+
+void Interpreter::pushUserData(std::shared_ptr<void> handle, std::string typeName) {
+    m_stack.push(std::make_shared<EzUserData>(EzUserData{
+        .handle = std::move(handle),
+        .typeName = std::move(typeName)
+    }));
 }
 
 void Interpreter::executeWordDefinition() {
@@ -809,8 +1057,6 @@ void Interpreter::executeWordDefinition() {
         arity = std::get<int>(m_tokens[m_pos].value);
         consume(TokenType::INT_LITERAL, "Expected integer arity after word name");
     }
-
-    // 🔹 This now correctly handles nested while/if/endif/end
     std::vector<Token> body = collectBlockUntilEnd();
 
     WordDef def;
@@ -824,30 +1070,25 @@ void Interpreter::executeIdentifier() {
     const Token& identToken = m_tokens[m_pos];
     const std::string name = std::get<std::string>(identToken.value);
 
-    // User-defined word
-    if (const auto itUser = m_words.find(name); itUser != m_words.end()) {
-        const auto&[body, arity] = itUser->second;
-
-        if (arity > 0 && static_cast<int>(m_stack.size()) < arity) {
-            throw std::runtime_error(
-                "[ERROR]: Word '" + name + "' expects " +
-                std::to_string(arity) + " argument(s) on the stack, but only " +
-                std::to_string(m_stack.size()) + " present"
-            );
-        }
-
+    // Bare identifiers first resolve against the current local frame.
+    // This keeps locals frame-scoped and prevents implicit reads from globals.
+    auto& locals = currentFrame().locals;
+    if (const auto itLocal = locals.find(name); itLocal != locals.end()) {
         ++m_pos; // consume IDENTIFIER
-
-        const ControlSignal sig = executeBlock(body);
-        if (sig == ControlSignal::Return) return; // RETURN inside word is weird, but we propagate
-        if (sig == ControlSignal::Break || sig == ControlSignal::Continue) {
-            m_controlSignal = sig;
-        }
-
+        m_stack.push(itLocal->second);
         return;
     }
 
-    // Variable load/store shortcut
+    if (const auto itUser = m_words.find(name); itUser != m_words.end()) {
+        ++m_pos; // consume IDENTIFIER
+        const ControlSignal sig = invokeUserWord(name, itUser->second);
+
+        if (sig == ControlSignal::Break || sig == ControlSignal::Continue) {
+            m_controlSignal = sig;
+        }
+        return;
+    }
+
     const auto next = peek(1);
     if (next && next->type == TokenType::LOAD_VARIABLE) {
         executeLoadVariable();
@@ -858,29 +1099,16 @@ void Interpreter::executeIdentifier() {
         return;
     }
 
-    // Native Word
     if (const auto itNative = m_nativeWords.find(name); itNative != m_nativeWords.end()) {
-        auto&[arity, fn] = itNative->second;
+        ++m_pos; // consume IDENTIFIER
+        const ControlSignal sig = invokeNativeWord(name, itNative->second);
 
-        if (arity > 0 && static_cast<int>(m_stack.size()) < arity) {
-            throw std::runtime_error(
-                "[ERROR]: Native word '" + name + "' expects " +
-                std::to_string(arity) + " argument(s) on the stack, but only " +
-                std::to_string(m_stack.size()) + " present"
-            );
-        }
-
-        ++m_pos; // consume identifier
-
-        const ControlSignal sig = fn(*this);
-        if (sig == ControlSignal::Return) return;
         if (sig == ControlSignal::Break || sig == ControlSignal::Continue) {
             m_controlSignal = sig;
         }
         return;
     }
 
-    //Nothing matched
     throw std::runtime_error("[ERROR]: Unknown word '" + name + "'");
 }
 
@@ -899,17 +1127,11 @@ void Interpreter::executeReturn() {
 }
 
 void Interpreter::executeLoadVariable() {
-    const Token nameTok = consume(TokenType::LOAD_VARIABLE, "[INTERPRETER][ERROR]: Expected '@' before identifier");
+    const Token nameTok = consume(TokenType::LOAD_VARIABLE,
+        "[INTERPRETER][ERROR]: Expected '@' before identifier");
+
     const auto& name = std::get<std::string>(nameTok.value);
-
-    const auto it = m_variables.find(name);
-    if (it == m_variables.end()) {
-        throw std::runtime_error("[INTERPRETER][ERROR]: Undefined variable '" + name + "'");
-    }
-
-    const auto&[address, isConst] = it->second;
-    const StackValue value = m_memory.read(address);
-    m_stack.push(value);
+    m_stack.push(getGlobal(name));
 }
 
 void Interpreter::executeAnd() {
@@ -975,13 +1197,61 @@ void Interpreter::executeArrayEnd() {
     // Reverse to restore left-to-right literal order
     std::reverse(elements.begin(), elements.end());
 
-    ArrayValue arr{std::move(elements)};
-    m_stack.push(StackValue{arr});
+    m_stack.push(std::make_shared<EzTable>(std::move(elements)));
 }
 
 void Interpreter::executeStructStart() {
     consume(TokenType::STRUCT_START, "Expected '{'");
     m_structMarks.push_back(m_stack.size());
+}
+
+bool Interpreter::hasWord(const std::string &name) const {
+    return m_words.contains(name) || m_nativeWords.contains(name);
+}
+
+std::vector<StackValue> Interpreter::callWord(const std::string &name, const std::vector<StackValue> &args) {
+    const size_t stackBase = m_stack.size();
+
+    for (const auto& arg : args) {
+        m_stack.push(arg);
+    }
+
+    try {
+        ControlSignal sig = ControlSignal::None;
+
+        if (const auto itUser = m_words.find(name); itUser != m_words.end()) {
+            sig = invokeUserWord(name, itUser->second);
+        } else if (const auto itNative = m_nativeWords.find(name); itNative != m_nativeWords.end()) {
+            sig = invokeNativeWord(name, itNative->second);
+        } else {
+            throw std::runtime_error("[ERROR]: Unknown word '" + name + "'");
+        }
+
+        if (sig == ControlSignal::Break) {
+            throw std::runtime_error("[ERROR]: 'break' propagated out of word '" + name + "'");
+        }
+        if (sig == ControlSignal::Continue) {
+            throw std::runtime_error("[ERROR]: 'continue' propagated out of word '" + name + "'");
+        }
+
+        std::vector<StackValue> outputs;
+        while (m_stack.size() > stackBase) {
+            outputs.push_back(m_stack.pop());
+        }
+
+        std::reverse(outputs.begin(), outputs.end());
+        return outputs;
+    } catch (const EzException&) {
+        while (m_stack.size() > stackBase) {
+            m_stack.pop();
+        }
+        throw;
+    } catch (const std::runtime_error& e) {
+        while (m_stack.size() > stackBase) {
+            m_stack.pop();
+        }
+        throw makeRuntimeException(e.what());
+    }
 }
 
 void Interpreter::executeStructEnd() {
@@ -1004,7 +1274,7 @@ void Interpreter::executeStructEnd() {
         throw std::runtime_error("[ERROR]: Struct literal expects key/value pairs (even number of stack items)");
     }
 
-    StructValue obj;
+    EzTable obj;
 
     // We pop value then key, in reverse of push order.
     for (size_t i = 0; i < count / 2; ++i) {
@@ -1016,11 +1286,11 @@ void Interpreter::executeStructEnd() {
         }
 
         auto keyStr = std::get<std::string>(key);
-        obj.fields.emplace(std::move(keyStr), std::make_shared<StackValue>(std::move(value)));
+        obj.entries.emplace(EzTableKey{std::move(keyStr)}, std::make_shared<StackValue>(std::move(value)));
     }
 
     // Order doesn't matter because it's a map.
-    m_stack.push(StackValue{obj});
+    m_stack.push(std::make_shared<EzTable>(std::move(obj)));
 }
 
 void Interpreter::executeArrayLen() {
@@ -1032,12 +1302,8 @@ void Interpreter::executeArrayLen() {
 
     StackValue v = m_stack.pop();
 
-    if (!std::holds_alternative<ArrayValue>(v)) {
-        throw std::runtime_error("[ERROR]: array-len: expected array on stack");
-    }
-
-    const auto &arr = std::get<ArrayValue>(v);
-    int len = static_cast<int>(arr.elements.size());
+    const auto& arr = expectTable(v, "[ERROR]: array-len: expected table on stack");
+    const int len = static_cast<int>(arr.arrayEntryCount());
 
     // push length back
     m_stack.push(len);
@@ -1055,17 +1321,13 @@ void Interpreter::executeArrayGet() {
 
     const int idx = GetIntOrThrow(idxV);
 
-    if (!std::holds_alternative<ArrayValue>(arrV)) {
-        throw std::runtime_error("[ERROR]: array-get expects array under index");
-    }
-
-    const auto& arr = std::get<ArrayValue>(arrV);
-
-    if (idx < 0 || static_cast<size_t>(idx) >= arr.elements.size()) {
+    const auto& arr = expectTable(arrV, "[ERROR]: array-get expects table under index");
+    const auto it = arr.entries.find(EzTableKey{idx});
+    if (idx < 0 || it == arr.entries.end()) {
         throw std::runtime_error("[ERROR]: array-get index out of range");
     }
 
-    m_stack.push(*arr.elements[static_cast<size_t>(idx)]);
+    m_stack.push(*it->second);
 }
 
 
@@ -1078,23 +1340,19 @@ void Interpreter::executeArrayGet() {
 
     StackValue valueV = m_stack.pop();
     const StackValue idxV   = m_stack.pop();
-    const StackValue arrV   = m_stack.pop();
+    StackValue arrV   = m_stack.pop();
 
     const int idx = GetIntOrThrow(idxV);
 
-    if (!std::holds_alternative<ArrayValue>(arrV)) {
-        throw std::runtime_error("[ERROR]: array-set expects array under index/value");
-    }
-
-    auto arr = std::get<ArrayValue>(arrV); // copy
-
-    if (idx < 0 || static_cast<size_t>(idx) >= arr.elements.size()) {
+    auto& arr = expectTable(arrV, "[ERROR]: array-set expects table under index/value");
+    const auto it = arr.entries.find(EzTableKey{idx});
+    if (idx < 0 || it == arr.entries.end()) {
         throw std::runtime_error("[ERROR]: array-set index out of range");
     }
 
-    arr.elements[static_cast<size_t>(idx)] = std::make_shared<StackValue>(std::move(valueV));
+    arr.entries[EzTableKey{idx}] = std::make_shared<StackValue>(std::move(valueV));
 
-    m_stack.push(StackValue{std::move(arr)});
+    m_stack.push(arrV);
  }
 
 void Interpreter::executeStructGet() {
@@ -1110,15 +1368,11 @@ void Interpreter::executeStructGet() {
     if (!std::holds_alternative<std::string>(keyV)) {
         throw std::runtime_error("[ERROR]: struct-get expects string key");
     }
-    if (!std::holds_alternative<StructValue>(objV)) {
-        throw std::runtime_error("[ERROR]: struct-get expects struct under key");
-    }
-
     const std::string& key = std::get<std::string>(keyV);
-    const auto& obj = std::get<StructValue>(objV);
+    const auto& obj = expectTable(objV, "[ERROR]: struct-get expects table under key");
 
-    auto it = obj.fields.find(key);
-    if (it == obj.fields.end()) {
+    const auto it = obj.entries.find(EzTableKey{key});
+    if (it == obj.entries.end()) {
         m_stack.push(StackValue{std::monostate{}});
     } else {
         m_stack.push(*it->second);
@@ -1139,16 +1393,12 @@ void Interpreter::executeStructSet() {
     if (!std::holds_alternative<std::string>(keyV)) {
         throw std::runtime_error("[ERROR]: struct-set expects string key");
     }
-    if (!std::holds_alternative<StructValue>(objV)) {
-        throw std::runtime_error("[ERROR]: struct-set expects struct under key/value");
-    }
-
     auto key = std::get<std::string>(keyV);
-    auto obj = std::get<StructValue>(objV); // copy
+    auto& obj = expectTable(objV, "[ERROR]: struct-set expects table under key/value");
 
-    obj.fields[std::move(key)] = std::make_shared<StackValue>(std::move(valueV));
+    obj.entries[EzTableKey{std::move(key)}] = std::make_shared<StackValue>(std::move(valueV));
 
-    m_stack.push(StackValue{std::move(obj)});
+    m_stack.push(objV);
 }
 
 void Interpreter::executeStructAccess() {
@@ -1164,15 +1414,11 @@ void Interpreter::executeStructAccess() {
     if (!std::holds_alternative<std::string>(keyV)) {
         throw std::runtime_error("[ERROR]: '.' expects string key on top");
     }
-    if (!std::holds_alternative<StructValue>(objV)) {
-        throw std::runtime_error("[ERROR]: '.' expects struct under key");
-    }
-
     const std::string& key = std::get<std::string>(keyV);
-    const auto& obj = std::get<StructValue>(objV);
+    const auto& obj = expectTable(objV, "[ERROR]: '.' expects table under key");
 
-    auto it = obj.fields.find(key);
-    if (it == obj.fields.end()) {
+    const auto it = obj.entries.find(EzTableKey{key});
+    if (it == obj.entries.end()) {
         m_stack.push(StackValue{std::monostate{}});
     } else {
         m_stack.push(*it->second);
@@ -1190,18 +1436,17 @@ void Interpreter::executeStoreVariable() {
     const Token nameTok = consume(TokenType::IDENTIFIER, "[INTERPRETER][ERROR]: Expected identifier before '!'");
     const auto& name = std::get<std::string>(nameTok.value);
 
-    const auto it = m_variables.find(name);
-    if (it == m_variables.end()) {
+    const auto envWithBinding = findEnvironmentWithBinding(m_globalEnv, name);
+    if (!envWithBinding) {
         throw std::runtime_error("[INTERPRETER][ERROR]: Undefined variable '" + name + "'");
     }
 
-    auto&[address, isConst] = it->second;
-    if (isConst) {
+    if (envWithBinding->constNames.contains(name)) {
         throw std::runtime_error("[INTERPRETER][ERROR]: Cannot assign to const '" + name + "'");
     }
 
     const StackValue value = m_stack.pop();
-    m_memory.write(address, value);
+    envWithBinding->table->entries[EzTableKey{name}] = std::make_shared<StackValue>(value);
 }
 
 void Interpreter::executeLet() {
@@ -1247,21 +1492,32 @@ ControlSignal Interpreter::executeBlock(const std::vector<Token> &block) {
     m_pos = 0;
     m_controlSignal = ControlSignal::None;
 
-    auto result = ControlSignal::None;
+    try {
+        auto result = ControlSignal::None;
 
-    while (m_pos < m_tokens.size()) {
-        if (const ControlSignal sig = executeSingleToken(); sig != ControlSignal::None) {
-            result = sig;
-            break;
+        while (m_pos < m_tokens.size()) {
+            if (const ControlSignal sig = executeSingleToken(); sig != ControlSignal::None) {
+                result = sig;
+                break;
+            }
         }
+
+        m_tokens = oldTokens;
+        m_pos = oldPos;
+        m_controlSignal = oldControlSignal;
+        return result;
+    } catch (const EzException&) {
+        m_tokens = oldTokens;
+        m_pos = oldPos;
+        m_controlSignal = oldControlSignal;
+        throw;
+    } catch (const std::runtime_error& e) {
+        const auto wrapped = makeRuntimeException(e.what());
+        m_tokens = oldTokens;
+        m_pos = oldPos;
+        m_controlSignal = oldControlSignal;
+        throw wrapped;
     }
-
-    // Restore outer interpreter context
-    m_tokens = oldTokens;
-    m_pos = oldPos;
-    m_controlSignal = oldControlSignal;
-
-    return result;
 }
 
 bool Interpreter::isTruly(const StackValue &value) {
@@ -1281,13 +1537,17 @@ bool Interpreter::isTruly(const StackValue &value) {
         return std::get<double>(value) != 0.0; // Includes negative
     }
 
-    if (std::holds_alternative<double>(value)) {
-        return !std::get<std::string>(value).empty();
-    }
-
     if (std::holds_alternative<std::string>(value)) {
         const auto& s = std::get<std::string>(value);
         return !s.empty();
+    }
+
+    if (std::holds_alternative<EzTablePtr>(value)) {
+        return true;
+    }
+
+    if (std::holds_alternative<EzUserDataPtr>(value)) {
+        return true;
     }
 
     return false;
@@ -1391,6 +1651,57 @@ std::pair<std::vector<Token>, std::vector<Token>> Interpreter::collectIfElseEndi
     throw std::runtime_error("[ERROR]: Unbalanced IF: missing ENDIF before end of input");
 }
 
+ControlSignal Interpreter::invokeUserWord(const std::string& name, const WordDef& def) {
+    if (def.arity > 0 && static_cast<int>(m_stack.size()) < def.arity) {
+        throw std::runtime_error(
+            "[ERROR]: Word '" + name + "' expects " +
+            std::to_string(def.arity) + " argument(s) on the stack, but only " +
+            std::to_string(m_stack.size()) + " present"
+        );
+    }
+
+    if (m_callDepth >= m_maxCallDepth) {
+        throw makeRuntimeException("[ERROR]: Maximum call depth exceeded");
+    }
+
+    pushFrame();
+    ++m_callDepth;
+
+    try {
+        const ControlSignal sig = executeBlock(def.body);
+        --m_callDepth;
+        popFrame();
+
+        if (sig == ControlSignal::Return) {
+            return ControlSignal::None;
+        }
+
+        return sig;
+    } catch (...) {
+        --m_callDepth;
+        popFrame();
+        throw;
+    }
+}
+
+ControlSignal Interpreter::invokeNativeWord(const std::string& name, NativeWord& def) {
+    if (def.arity > 0 && static_cast<int>(m_stack.size()) < def.arity) {
+        throw std::runtime_error(
+            "[ERROR]: Native word '" + name + "' expects " +
+            std::to_string(def.arity) + " argument(s) on the stack, but only " +
+            std::to_string(m_stack.size()) + " present"
+        );
+    }
+
+    const ControlSignal sig = def.fn(*this);
+
+    if (sig == ControlSignal::Return) {
+        return ControlSignal::None;
+    }
+
+    return sig;
+}
+
 std::vector<Token> Interpreter::collectBlockUntilEnd() {
     std::vector<Token> block;
     int depth = 1;
@@ -1450,6 +1761,14 @@ void Interpreter::executeZeroCheck() {
 ControlSignal Interpreter::executeSingleToken() {
     if (m_pos >= m_tokens.size()) {
         return ControlSignal::None;
+    }
+
+    if (++m_instructionCount > m_instructionBudget) {
+        throw makeRuntimeException("[ERROR]: Instruction budget exceeded");
+    }
+
+    if (m_cancelRequested && m_cancelRequested()) {
+        throw makeRuntimeException("[ERROR]: Execution cancelled by host");
     }
 
     const Token& tok = m_tokens[m_pos];
@@ -1523,9 +1842,55 @@ ControlSignal Interpreter::executeSingleToken() {
     throw std::runtime_error("[ERROR]: Unknown token type: " + tokenTypeToString(type));
 }
 
+bool Interpreter::hasGlobal(const std::string &name) const {
+    return static_cast<bool>(findEnvironmentBinding(m_globalEnv, name));
+}
+
+StackValue Interpreter::getGlobal(const std::string &name) const {
+    const auto binding = findEnvironmentBinding(m_globalEnv, name);
+    if (!binding) {
+        throw std::runtime_error("[INTERPRETER][ERROR]: Undefined variable '" + name + "'");
+    }
+
+    return *binding;
+}
+
+void Interpreter::setGlobal(const std::string &name, const StackValue &value, bool isConst) {
+    auto& entries = m_globalEnv->table->entries;
+    const auto it = entries.find(EzTableKey{name});
+
+    if (it != entries.end()) {
+        if (m_globalEnv->constNames.contains(name)) {
+            throw std::runtime_error("[INTERPRETER][ERROR]: Cannot assign to const '" + name + "'");
+        }
+
+        entries[EzTableKey{name}] = std::make_shared<StackValue>(value);
+        return;
+    }
+
+    entries[EzTableKey{name}] = std::make_shared<StackValue>(value);
+    if (isConst) {
+        m_globalEnv->constNames.insert(name);
+    }
+}
+
+void Interpreter::setGlobalEnvironment(EzEnvironmentPtr env) {
+    if (!env) {
+        throw std::runtime_error("[INTERPRETER][ERROR]: Global environment cannot be null");
+    }
+    if (!env->table) {
+        env->table = std::make_shared<EzTable>();
+    }
+
+    m_globalEnv = std::move(env);
+}
+
+EzEnvironmentPtr Interpreter::globalEnvironment() const {
+    return m_globalEnv;
+}
+
 void Interpreter::execute() {
     while (m_pos < m_tokens.size()) {
-        const Token& tok = m_tokens[m_pos];
         try {
             if (const ControlSignal signal = executeSingleToken(); signal == ControlSignal::Continue || signal == ControlSignal::Break || signal == ControlSignal::Return) {
                 // At the top level, these are illegal
@@ -1537,48 +1902,73 @@ void Interpreter::execute() {
                 throw std::runtime_error(msg);
             }
         }
+        catch (const EzException&) {
+            throw;
+        }
         catch (const std::runtime_error& e) {
-            // Decide which position to report
-            size_t reportPos = m_pos;
-
-            if (m_errorPos != static_cast<size_t>(-1) &&
-                m_errorPos < m_tokens.size()) {
-                reportPos = m_errorPos;
-                }
-
-            std::cerr << "[ERROR]: Runtime error encountered!\n";
-            std::cerr << "Message      : " << e.what() << "\n";
-            std::cerr << "Current Pos  : " << reportPos << " / " << m_tokens.size() << "\n";
-
-            if (reportPos < m_tokens.size()) {
-                const Token& token = m_tokens[reportPos];
-
-                std::cerr << "Line         : " << token.line << "\n";
-                std::cerr << "Column       : " << token.column << "\n";
-                std::cerr << "Token Type   : " << tokenTypeToString(token.type) << "\n";
-                std::cerr << "Token Value  : ";
-                if (std::holds_alternative<int>(token.value)) {
-                    std::cerr << std::get<int>(token.value) << "\n";
-                } else if (std::holds_alternative<double>(token.value)) {
-                    std::cerr << std::get<double>(token.value) << "\n";
-                } else if (std::holds_alternative<std::string>(token.value)) {
-                    std::cerr << std::get<std::string>(token.value) << "\n";
-                } else {
-                    std::cerr << "<none>\n";
-                }
-
-                printRuntimeErrorContext(token.line, token.column);
-            } else {
-                std::cerr << "Token        : <Position beyond token list>\n";
-            }
-
-            // Reset error pos so the next error isn’t polluted
-            m_errorPos = static_cast<size_t>(-1);
-
-            std::cerr << "Execution halted.\n";
-            std::exit(EXIT_FAILURE);
+            throw makeRuntimeException(e.what());
         }
     }
+}
+
+std::string Interpreter::buildRuntimeErrorContext(const size_t line, const size_t column) const {
+    size_t idx = 0;
+    size_t currentLine = 1;
+
+    while (currentLine < line && idx < m_source.size()) {
+        if (m_source[idx] == '\n') {
+            currentLine++;
+        }
+        idx++;
+    }
+
+    const size_t lineStart = idx;
+    while (idx < m_source.size() && m_source[idx] != '\n') {
+        idx++;
+    }
+    const size_t lineEnd = idx;
+
+    const std::string lineStr = m_source.substr(lineStart, lineEnd - lineStart);
+
+    std::ostringstream out;
+    out << "    " << lineStr << "\n";
+    out << "    ";
+    for (size_t i = 1; i < column; ++i) {
+        out << ' ';
+    }
+    out << "^\n";
+    return out.str();
+}
+
+EzException Interpreter::makeRuntimeException(const std::string& message) {
+    size_t reportPos = m_pos;
+
+    if (m_errorPos != static_cast<size_t>(-1) && m_errorPos < m_tokens.size()) {
+        reportPos = m_errorPos;
+    }
+
+    EzSourceLocation location{m_moduleName, 0, 0};
+    std::string snippet;
+
+    if (reportPos < m_tokens.size()) {
+        const Token& token = m_tokens[reportPos];
+        location.line = token.line;
+        location.column = token.column;
+        snippet = buildRuntimeErrorContext(token.line, token.column);
+    }
+
+    m_errorPos = static_cast<size_t>(-1);
+
+    return EzException(EzError{
+        .phase = EzErrorPhase::Runtime,
+        .message = message,
+        .location = std::move(location),
+        .snippet = std::move(snippet)
+    });
+}
+
+void Interpreter::printRuntimeErrorContext(const size_t line, const size_t column) const {
+    std::cerr << buildRuntimeErrorContext(line, column);
 }
 
 

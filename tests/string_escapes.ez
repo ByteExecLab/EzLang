@@ -1,0 +1,5 @@
+"a\nb" sys-write-line
+"tab\tend" sys-write-line
+"quote:\"q\"" sys-write-line
+"slash:\\" sys-write-line
+"unknown:\q" sys-write-line

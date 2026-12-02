@@ -1,0 +1,131 @@
+; std_math.ez - small integer math helpers for EzLang
+; Include with #"std/std_math.ez" from the repo root, or #"../std/std_math.ez"
+; from examples/ and tests/. Paths are resolved relative to the including file.
+
+; abs ( n -- |n| )
+word abs 1
+    dup 0 < if
+        0 swap -
+    endif
+end
+
+; min ( a b -- smaller )
+word min 2
+    over over > if
+        swap
+    endif
+    drop
+end
+
+; max ( a b -- larger )
+word max 2
+    over over < if
+        swap
+    endif
+    drop
+end
+
+; clamp ( value lo hi -- clamped )
+word clamp 3
+    let hi
+    let lo
+    let v
+
+    v lo < if
+        lo
+        return
+    endif
+
+    v hi > if
+        hi
+        return
+    endif
+
+    v
+end
+
+; sign ( n -- -1 | 0 | 1 )
+word sign 1
+    dup 0 < if
+        drop 0 1 -
+        return
+    endif
+
+    dup 0 = if
+        drop 0
+        return
+    endif
+
+    drop 1
+end
+
+; square ( n -- n*n )
+word square 1
+    dup *
+end
+
+; cube ( n -- n*n*n )
+word cube 1
+    dup dup * *
+end
+
+; is-even ( n -- bool )
+word is-even 1
+    2 % 0 =
+end
+
+; is-odd ( n -- bool )
+word is-odd 1
+    2 % 0 !=
+end
+
+; pow ( base exponent -- base^exponent ), exponent >= 0
+word pow 2
+    let exp
+    let base
+
+    1
+    while exp 0 > do
+        exp 1 - set exp
+        base *
+    end
+end
+
+; gcd ( a b -- greatest common divisor ), non-negative inputs
+word gcd 2
+    let b
+    let a
+
+    while b 0 > do
+        b let t
+        a b % set b
+        t set a
+    end
+
+    a
+end
+
+; lcm ( a b -- least common multiple ), non-negative inputs
+word lcm 2
+    let b
+    let a
+
+    a b gcd let g
+    g 0 = if
+        0
+        return
+    endif
+
+    a b * g /
+end
+
+; factorial ( n -- n! ), n >= 0
+word factorial 1
+    let n
+
+    1
+    while n 1 > do
+        n *
+        n 1 - set n
+    end
+end

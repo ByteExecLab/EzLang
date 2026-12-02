@@ -1,0 +1,18 @@
+#"../std/std_math.ez"
+
+0 5 - abs print
+3 7 min print
+3 7 max print
+15 0 10 clamp print
+15 10 20 clamp print
+0 5 - sign print
+0 sign print
+5 sign print
+4 is-even print
+5 is-even print
+5 is-odd print
+2 10 pow print
+12 18 gcd print
+4 6 lcm print
+0 0 lcm print
+5 factorial print
