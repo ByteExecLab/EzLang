@@ -438,6 +438,22 @@ VM path:
 ./ezlang --vm example.ez
 ```
 
+### Tests
+
+```bash
+cmake -S . -B build -DEZLANG_BUILD_SMOKE_TESTS=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+The CTest suite covers three layers:
+
+- `ezlang_embed_smoke` — the embedding surface end to end (modules, include-once, environments)
+- `ezlang_runtime_tests` — `EzRuntime` itself: `pcallInitialize`, `pcallWord`, `pcallWordInModule`, state hygiene after a failed call, and every runtime limit (instruction budget, call depth, stack depth, table entries, string bytes, allocation budget, host cancellation), including a runaway script that must be stopped promptly
+- `ezlang_embed_basic`, `ezlang_embed_modules`, `ezlang_embed_sandbox`, `ezlang_embed_values` — the runnable examples, which double as smoke tests
+
+`ezlang_runtime_tests` prints one line per case and a `passed/total` summary, so a failure names the behaviour that broke. Language-level tests are `.ez` scripts in `tests/` compared against their `.out` files.
+
 ---
 
 ## Design Goals
@@ -456,7 +472,6 @@ VM path:
 
 ### Near Term
 - more host integration patterns and embedding recipes
-- stronger tests for `EzRuntime`, `pcallWord`, and runtime limits
 - more table helpers
 - better userdata ergonomics
 - qualified module access and richer module tooling

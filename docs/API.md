@@ -428,6 +428,14 @@ Behavior:
 
 This is the Lua-like embedding path to prefer in hosts.
 
+What the host can rely on:
+
+- `ok == true` means the call finished and `values` holds exactly what the word left on the stack, in order
+- `ok == false` means `values` is empty and `error` carries `phase == EzErrorPhase::Runtime`, a message, and the module/line/column plus snippet of the failing token
+- an unknown word, an unknown module, a wrong argument count, a host function that throws, and every limit breach all come back this way instead of as an exception
+- state is restored after a failure: the call's leftover stack values and collection marks are dropped, and the call depth is unwound, so the next `pcallWord` starts clean
+- each call gets a fresh instruction and allocation budget, so a script that was stopped by a limit does not poison the runtime
+
 #### `registerNativeWord(...)`
 
 Registers a low-level native callback directly on the runtime.
@@ -771,6 +779,7 @@ These APIs are usable now, but still evolving.
 Areas likely to expand next:
 
 - qualified module access and richer module tooling
+- per-module execution budgets (limits are currently per runtime, not per module)
 - VM parity for module environments and explicit imports/exports
 - better userdata convenience wrappers
 - stronger VM parity for the embedding path

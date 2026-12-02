@@ -60,6 +60,12 @@ if (EZLANG_BUILD_SMOKE_TESTS)
     target_link_libraries(ezlang_embed_smoke PRIVATE ezlang_core)
 
     add_test(NAME ezlang_embed_smoke COMMAND ezlang_embed_smoke)
+
+    # Focused tests for EzRuntime: pcallWord/pcallInitialize and runtime limits.
+    add_executable(ezlang_runtime_tests tests/runtime_tests.cpp)
+    target_link_libraries(ezlang_runtime_tests PRIVATE ezlang_core)
+
+    add_test(NAME ezlang_runtime_tests COMMAND ezlang_runtime_tests)
 endif ()
 
 function(ezlang_apply_platform_linking target_name)
@@ -105,4 +111,8 @@ endif ()
 
 if (TARGET ezlang_embed_smoke)
     ezlang_apply_platform_linking(ezlang_embed_smoke)
+endif ()
+
+if (TARGET ezlang_runtime_tests)
+    ezlang_apply_platform_linking(ezlang_runtime_tests)
 endif ()
