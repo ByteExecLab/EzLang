@@ -113,6 +113,16 @@ if (EZLANG_BUILD_SMOKE_TESTS)
     target_link_libraries(ezlang_cli_format_tests PRIVATE ezlang_cli)
 
     add_test(NAME ezlang_cli_format_tests COMMAND ezlang_cli_format_tests)
+
+    # Interpreter/VM parity: every script under tests/ runs on both engines and
+    # must produce the same result. Gaps are counted, not skipped, so this test
+    # can fail - which is what makes "VM parity" a number instead of a hope.
+    # Links ezlang_cli for std/StdIo.cpp: the scripts use sys-write and print,
+    # so both engines need the same native words registered.
+    add_executable(ezlang_parity_tests tests/parity_tests.cpp)
+    target_link_libraries(ezlang_parity_tests PRIVATE ezlang_cli)
+
+    add_test(NAME ezlang_parity_tests COMMAND ezlang_parity_tests)
 endif ()
 
 function(ezlang_apply_platform_linking target_name)
@@ -174,4 +184,8 @@ endif ()
 
 if (TARGET ezlang_error_tests)
     ezlang_apply_platform_linking(ezlang_error_tests)
+endif ()
+
+if (TARGET ezlang_parity_tests)
+    ezlang_apply_platform_linking(ezlang_parity_tests)
 endif ()

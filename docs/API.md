@@ -1143,6 +1143,18 @@ Call frames:
   falls back to a global: that is spelled `value ! name`
 - both need a value on the stack and say so when there is none
 
+### Two execution paths
+
+`EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm` is a
+second backend that is **not** at parity: it compiles the same tokens to a small
+opcode set and refuses anything outside it, so most programs fail on it with
+`compileToBytecode: unsupported token <TOKEN>`. Choose the interpreter for
+anything a host depends on.
+
+`tests/parity_tests.cpp` runs every script in `tests/` on both and compares the
+output or the failure, and it fails when the two disagree in a way not recorded
+in its gap list. Read that test for the current number rather than assuming.
+
 Word scope:
 
 - a `word` at the top level belongs to its module and is visible everywhere in

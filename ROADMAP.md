@@ -61,6 +61,7 @@ Open in M1:
 - Ensure import resolution is fully host-controlled: no implicit disk access in embedded mode.
 
 ### M5. VM and Tooling
+- [x] A parity test that can fail: `tests/parity_tests.cpp` (`ezlang_parity_tests`) runs every script under `tests/` on the interpreter and on the VM and compares what a host would see — the text written to the sink, or the failure's phase and message. Gaps are counted against an explicit list, not skipped, so the suite reports a number: **5/27 scripts agree today, 22 recorded gaps**. A script that starts agreeing while still listed fails the test, and so does a listed gap that stops failing the way it is recorded, so the list cannot rot.
 - Keep interpreter execution as the reference implementation until tests prove VM parity.
 - Expand only after the host API is stable:
     - compile once, run many
