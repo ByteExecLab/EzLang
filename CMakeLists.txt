@@ -7,50 +7,63 @@ option(EZLANG_STATIC "Link ezlang fully statically (requires compatible system l
 option(EZLANG_BUILD_EXAMPLES "Build host embedding examples" ON)
 option(EZLANG_BUILD_SMOKE_TESTS "Build embedding smoke tests" ON)
 
+# Sources are listed in the order a reader meets them: values and errors,
+# then the tokenizer, the interpreter, the bytecode backend, then the two
+# libraries the rest of the project is built on.
 set(EZLANG_CORE_SOURCES
-        Tokenizer.cpp
-        Tokenizer.h
-        Interpreter.cpp
-        Interpreter.h
-        Stack.cpp
-        Stack.h
-        Common.h
-        Loader.cpp
-        Loader.h
-        bytecode.h
-        vm.h
-        vm.cpp
-        compiler.cpp
-        compiler.h
-        Utils.cpp
-        Utils.h
-        EzEngine.cpp
-        EzEngine.h
-        EzRuntime.cpp
-        EzRuntime.h
-        EzHostIo.h
-        EzError.h)
+        # Values, errors, I/O contract
+        src/Common.h
+        src/EzError.h
+        src/EzHostIo.h
+        src/Stack.cpp
+        src/Stack.h
+        src/Utils.cpp
+        src/Utils.h
+        # Front end
+        src/Tokenizer.cpp
+        src/Tokenizer.h
+        src/Loader.cpp
+        src/Loader.h
+        # Interpreter
+        src/Interpreter.cpp
+        src/Interpreter.h
+        # Bytecode backend
+        src/bytecode.h
+        src/compiler.cpp
+        src/compiler.h
+        src/vm.cpp
+        src/vm.h
+        # Engine boundary
+        src/EzEngine.cpp
+        src/EzEngine.h
+        src/EzRuntime.cpp
+        src/EzRuntime.h)
 
 # The reusable engine. It never touches std::cout/std::cin, never reads the
 # filesystem, and never parses argv: a host supplies source text, an import
 # resolver and an EzHostIo sink. This is the only library an embedder links.
 add_library(ezlang_core STATIC ${EZLANG_CORE_SOURCES})
-target_include_directories(ezlang_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# Public: a host includes "EzEngine.h" and "EzRuntime.h", never a path.
+# Private: the engine's own files include each other by bare name.
+target_include_directories(ezlang_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 # Command-line front end: argument parsing, filesystem imports, stdio wiring
 # and error rendering. Kept out of ezlang_core so embedders do not inherit it.
 add_library(ezlang_cli STATIC
-        EzCli.cpp
-        EzCli.h
+        src/EzCli.cpp
+        src/EzCli.h
         std/StdIo.cpp
         std/StdIo.h
         std/StdIoHost.cpp
         std/StdIoHost.h
         std/platform_io.h
-        std/platfrom_io.cpp)
+        std/platform_io.cpp)
 target_link_libraries(ezlang_cli PUBLIC ezlang_core)
+# "std/StdIo.h" is how the CLI and the tests include the std words, so the
+# repository root has to be reachable as well as src/.
+target_include_directories(ezlang_cli PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
-add_executable(ezlang main.cpp)
+add_executable(ezlang src/main.cpp)
 target_link_libraries(ezlang PRIVATE ezlang_cli)
 
 set(EZLANG_EMBED_EXAMPLES

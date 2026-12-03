@@ -7,7 +7,7 @@
 
 ## Milestones
 ### M1. Engine Boundary and Error Model
-- [x] Split the reusable engine from the CLI. `ezlang_core` holds the engine and never parses `argv`, opens a file, or touches `std::cout`/`std::cin`; `ezlang_cli` holds argument parsing (`EzCli.cpp`), filesystem imports, stdio wiring (`std/StdIo.cpp`, `std/StdIoHost.cpp`) and error rendering. `main.cpp` forwards to `ezcli::runMain`.
+- [x] Split the reusable engine from the CLI. `ezlang_core` holds the engine and never parses `argv`, opens a file, or touches `std::cout`/`std::cin`; `ezlang_cli` holds argument parsing (`EzCli.cpp`), filesystem imports, stdio wiring (`std/StdIo.cpp`, `std/StdIoHost.cpp`) and error rendering. `src/main.cpp` forwards to `ezcli::runMain`.
 - [x] Text I/O crosses the boundary through `EzHostIo` (`write`, `readLine`, `isInteractive`). With no sink installed the engine is silent, so an embedded plugin cannot print over the host's console.
 - [x] Replace all `std::exit` paths in parsing/loading/runtime with structured error returns or exceptions caught at the engine boundary.
 - [x] Introduce a single host-facing error type with: phase, message, module, line, column, optional snippet, and word call trace.
@@ -26,7 +26,7 @@ Open in M1:
 - `Interpreter::printRuntimeErrorContext` still writes to `std::cerr` directly; it is not part of the script output path, but a host that wants its errors elsewhere has to re-render `EzError` itself.
 
 ### M2. Proper Runtime Semantics
-- Finish real call frames for words in [`/D:/projects/tryit/ezlang/Interpreter.cpp`](D:/projects/tryit/ezlang/Interpreter.cpp): each word call gets an isolated frame, locals are readable, and `let`/`set` semantics are explicit.
+- Finish real call frames for words in [`/D:/projects/tryit/ezlang/src/Interpreter.cpp`](D:/projects/tryit/ezlang/src/Interpreter.cpp): each word call gets an isolated frame, locals are readable, and `let`/`set` semantics are explicit.
 - Define variable lookup precedence for v1: local frame first, then globals, with explicit syntax preserved for globals if you keep `@name`.
 - Add a real public “call word” entrypoint so hosts can invoke named script functions directly instead of only running whole files.
 - Keep current language surface mostly stable; do not add major new syntax until frame/local semantics are correct.

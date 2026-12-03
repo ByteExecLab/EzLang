@@ -2,10 +2,10 @@
 // Created by marek on 12/3/2025.
 //
 
-#include "../EzError.h"
+#include "../src/EzError.h"
 #include "StdIo.h"
-#include "../Interpreter.h"
-#include "../Utils.h"
+#include "../src/Interpreter.h"
+#include "../src/Utils.h"
 
 #include <cctype>
 #include <string>

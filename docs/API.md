@@ -350,9 +350,9 @@ The build has two layers, and embedders link only the first:
 | Target | Contents | Notes |
 | --- | --- | --- |
 | `ezlang_core` | tokenizer, interpreter, VM, loader, `EzEngine`, `EzRuntime`, `EzHostIo`, `EzError` | no `argv`, no filesystem, no `std::cout`/`std::cin` |
-| `ezlang_cli` | `EzCli.cpp`, `std/StdIo.cpp`, `std/StdIoHost.cpp`, the platform stdin/stdout shim | for the `ezlang` executable only |
+| `ezlang_cli` | `src/EzCli.cpp`, `std/StdIo.cpp`, `std/StdIoHost.cpp`, the platform stdin/stdout shim | for the `ezlang` executable only |
 
-`main.cpp` forwards to `ezcli::runMain` and is the only file that has to know
+`src/main.cpp` forwards to `ezcli::runMain` and is the only file that has to know
 about the CLI. Anything an embedder needs to override — source text, imports,
 capabilities, output, input — is a parameter of the engine API below.
 

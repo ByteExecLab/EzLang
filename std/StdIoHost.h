@@ -11,7 +11,7 @@
 
 #include <string>
 
-#include "../EzHostIo.h"
+#include "../src/EzHostIo.h"
 
 namespace stdio_host {
     /**

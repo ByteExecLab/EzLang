@@ -9,7 +9,7 @@ The build produces two libraries, and the split is the point:
 | Target | Contains | Link it when |
 | --- | --- | --- |
 | `ezlang_core` | the tokenizer, interpreter, VM, loader, `EzEngine`, `EzRuntime`, `EzHostIo` | always — this is the embeddable engine |
-| `ezlang_cli` | `EzCli.cpp`, `std/StdIo.cpp`, `std/StdIoHost.cpp`, the platform stdin/stdout shim | only for the `ezlang` command-line executable |
+| `ezlang_cli` | `src/EzCli.cpp`, `std/StdIo.cpp`, `std/StdIoHost.cpp`, the platform stdin/stdout shim | only for the `ezlang` command-line executable |
 
 `ezlang_core` never parses `argv`, never opens a file, and never writes to `std::cout` or reads `std::cin`. Every one of those is host policy that the embedder supplies:
 
@@ -17,7 +17,7 @@ The build produces two libraries, and the split is the point:
 - **capabilities** — `EzNativeRegistrar`s, for example your own I/O words;
 - **text I/O** — an `EzHostIo` sink (see section 1).
 
-The `ezlang` binary is `main.cpp` (a two-line forwarder) plus `ezlang_cli`. Nothing in the engine depends on the CLI, so an embedder can link `ezlang_core` alone.
+The `ezlang` binary is `src/main.cpp` (a two-line forwarder) plus `ezlang_cli`. Nothing in the engine depends on the CLI, so an embedder can link `ezlang_core` alone.
 
 ## 1. Host I/O: the engine is silent by default
 

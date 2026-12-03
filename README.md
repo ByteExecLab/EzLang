@@ -292,7 +292,7 @@ The build produces two libraries, and the split is the point:
 | `ezlang_cli` | argument parsing, filesystem imports, stdio wiring, error rendering | only for the `ezlang` executable |
 
 `ezlang_core` never parses `argv`, never opens a file, and never writes to
-`std::cout` or reads `std::cin`. `main.cpp` is a two-line forwarder to
+`std::cout` or reads `std::cin`. `src/main.cpp` is a two-line forwarder to
 `ezcli::runMain`, so an embedder links `ezlang_core` alone and supplies the
 policy itself.
 
