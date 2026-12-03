@@ -54,7 +54,7 @@ Open in M1:
 
 ### M5. VM and Tooling
 - Keep interpreter execution as the reference implementation until tests prove VM parity.
-- Expand [`/D:/projects/tryit/ezlang/compiler.h`](D:/projects/tryit/ezlang/compiler.h) and [`/D:/projects/tryit/ezlang/vm.h`](D:/projects/tryit/ezlang/vm.h) only after the host API is stable:
+- Expand only after the host API is stable:
     - compile once, run many
     - same errors and semantics as interpreter
     - same native-binding model
