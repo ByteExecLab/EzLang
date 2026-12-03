@@ -146,6 +146,10 @@ Notes:
 - each frame records its word and call site; `Interpreter::callFrames()` gives
   a host the stack to inspect, and `frameDepth()` is how a test proves a call
   cleaned up
+- an `if`/`else` branch and a `while` body run in a block frame of their own: a
+  `let` inside one is gone after the `endif`, a loop body starts each iteration
+  with the same bindings, and `set` inside a body still reaches the word's own
+  binding. A callee sees none of them
 - globals remain explicit through `@name` and `! name`
 - each `EzRuntime` gets its own host environment and separate module environments by default
 - hosts can intentionally share the host/root environment across runtimes with `setGlobalEnvironment(...)`
@@ -589,8 +593,8 @@ The CTest suite covers three layers:
 - qualified module access and richer module tooling
 
 ### Mid Term
-- lexical locals inside blocks (a frame per call is in place; a binding per
-  block within one call is not)
+- lexical locals in a finer grain than a block: `if`/`else` branches and loop
+  bodies have their own scope, but a bare `{ ... }` group does not
 - closures / upvalues
 - VM parity with interpreter semantics
 - bytecode caching for reusable chunks

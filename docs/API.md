@@ -1121,6 +1121,19 @@ Call frames:
 - each frame records its word and its call site (`module`, `line`, `column`);
   `Interpreter::callFrames()` hands the stack to a host for a debugger, a test
   or a stack view, as a copy
+
+Block scope:
+
+- an `if`/`else` branch and a `while` body each run in a frame of their own
+  (`FrameKind::Block`), entered where the block is written and left on every
+  way out: `break`, `continue`, `return` and an error
+- a `let` inside a block is gone after the `endif`, and a loop body starts
+  every iteration with the bindings it started the first one with
+- a block frame chains to the frame it runs inside, so a body still sees the
+  enclosing call's locals and `set` inside a loop reaches the word's own
+  binding
+- a word frame does not chain: a callee still cannot see any local of its
+  caller, block frames included
 - plain `#"path"` includes preserve everything-visible behavior, including transitive dependencies
 - `export { name, ... }` restricts script-visible words and globals to the listed names
 - `import { name, ... } from "path"` exposes only the selected exported names and does not re-export transitive dependencies

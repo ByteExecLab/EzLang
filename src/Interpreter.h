@@ -142,6 +142,14 @@ struct EzModuleRuntime {
 
 using EzHostFunction = std::function<std::vector<StackValue>(const std::vector<StackValue>&)>;
 
+/** What opened a frame. */
+enum class FrameKind {
+    /** A word call, or the top-level frame. */
+    Word,
+    /** An `if` or `else` branch, or a `while` body. */
+    Block
+};
+
 /**
  * One word call's private storage.
  *
@@ -152,8 +160,25 @@ using EzHostFunction = std::function<std::vector<StackValue>(const std::vector<S
  * that isolation visible in the host's introspection.
  */
 struct Frame {
-    /** The word being run in this frame; empty for the top-level frame. */
+    /** The word being run in this frame; empty for the top-level frame and for
+     *  a block frame (`if`, `while` body) opened inside it. */
     std::string word;
+
+    /** What opened this frame. A word call and a block both get one. */
+    FrameKind kind = FrameKind::Word;
+
+    /**
+     * The depth of the frame whose locals this one can see after its own.
+     *
+     * A block body's parent is the call it runs inside, which is what makes
+     * `if`/`while` bodies nest rather than isolate: a word body still sees only
+     * its own call's locals, and a loop body still starts each iteration with
+     * the bindings the first one started with.
+     *
+     * Stored as a depth, not a pointer: frames live in a vector, so every one
+     * of them moves when it grows.
+     */
+    size_t parentDepth = 0;
 
     /** Where the call was made from, for introspection. Empty at top level. */
     std::string module;
@@ -619,7 +644,33 @@ private:
      * both are recorded on the frame so a host can see what is running, not
      * only which locals exist.
      */
-    void pushFrame(std::string word = {}, std::string module = {}, size_t line = 0, size_t column = 0);
+    void pushFrame(std::string word = {}, std::string module = {}, size_t line = 0, size_t column = 0,
+                   FrameKind kind = FrameKind::Word);
+
+    /**
+     * Enters the frame of a block body, and leaves it on every way out.
+     *
+     * A `let` inside an `if` or a `while` body belongs to that body: it is not
+     * visible after the `endif`, and a loop body starts each iteration with
+     * the bindings it started the first one with. `break`, `continue`, `return`
+     * and an error all leave the frame the same way.
+     *
+     * The scope covers one execution of the body, not the block's source text:
+     * a loop runs its body in a new frame every iteration.
+     */
+    ControlSignal executeBlockScoped(const std::vector<Token>& block, const Token& opener);
+
+    /**
+     * Looks a name up in the current frame and, for a block body, the frames it
+     * runs inside. Returns nullptr when the name is not a local at all.
+     */
+    StackValue* findLocal(const std::string& name);
+
+    /**
+     * The same, for writing: a block body may update a local it can see, which
+     * is how a loop body's `set` reaches the word's own binding.
+     */
+    StackValue* findWritableLocal(const std::string& name);
 
     std::vector<StackValue> callWordImpl(const std::string& name, const std::vector<StackValue>& args);
     ControlSignal invokeUserWord(const std::string& name, const WordDef& def);

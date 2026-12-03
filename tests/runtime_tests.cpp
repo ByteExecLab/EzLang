@@ -325,6 +325,116 @@ end
                 "six nested calls must unwind all six frames");
     }
 
+    void aLetInsideAnIfDoesNotOutliveIt() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word scoped 0
+    1 1 = if
+        42 let branchOnly
+        branchOnly print
+    endif
+    branchOnly
+end
+)", "scope_if.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+
+        // The print inside the branch works; the read after the `endif` does
+        // not, because the binding belonged to the branch.
+        const auto result = runtime.pcallWord("scoped");
+        require(!result.ok, "a let inside an if must not survive the endif");
+        require(result.error.has_value(), "the failure should carry an error");
+        require(result.error->message.find("branchOnly") != std::string::npos,
+                "the failure should name the block local, got '" + result.error->message + "'");
+    }
+
+    void aLoopBodyStartsEachIterationWithTheSameBindings() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word sumTo 1
+    let n
+    0 let total
+    n while dup 0 > do
+        let i
+        total i + set total
+        i 1 -
+    end
+    drop
+    total
+end
+)", "scope_loop.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "scope_loop initialize");
+
+        const auto result = runtime.pcallWord("sumTo", {StackValue{5}});
+        requireOk(result, "sumTo 5");
+        require(result.values.size() == 1, "sumTo should return one value");
+        require(requireInt(result.values.at(0), "sumTo") == 15,
+                "the loop body's `set` should reach the word's own binding");
+    }
+
+    void aBlockLocalIsStillNotVisibleToACallee() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word peek 0
+    hidden
+end
+word outer 0
+    1 1 = if
+        42 let hidden
+        peek
+    endif
+end
+)", "scope_callee.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+
+        // Block frames nest, word calls do not: `peek` runs in its own call and
+        // cannot reach a local bound in its caller's branch.
+        const auto result = runtime.pcallWord("outer");
+        require(!result.ok, "a callee must not see a block local of its caller");
+        require(result.error.has_value(), "the failure should carry an error");
+        require(result.error->message.find("hidden") != std::string::npos,
+                "the failure should name the unreachable local, got '" + result.error->message + "'");
+    }
+
+    void aBranchFrameNamesTheLineOfItsIf() {
+        EzEngine engine;
+
+        std::vector<Frame> seen;
+        auto record = [&seen](Interpreter& interpreter) {
+            seen = interpreter.callFrames();
+            return ControlSignal::None;
+        };
+
+        EzEngine configured(EzEngineConfig{.nativeRegistrars = {
+            [record](Interpreter& interpreter) {
+                interpreter.registerNativeWord("record", 0, record);
+            }
+        }});
+
+        const auto program = configured.compile(R"(
+word inspect 0
+    1 1 = if
+        record
+    endif
+end
+)", "scope_frame.ez");
+
+        EzRuntime runtime = configured.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "scope_frame initialize");
+        requireOk(runtime.pcallWord("inspect"), "inspect");
+
+        require(seen.size() >= 3, "expected top level, inspect and its branch, got " +
+                std::to_string(seen.size()));
+        const Frame& branch = seen.back();
+        require(branch.kind == FrameKind::Block, "the innermost frame should be the branch");
+        require(branch.word.empty(), "a block frame belongs to no word");
+        require(branch.line == 3, "the branch frame should point at its `if`, got line " +
+                std::to_string(branch.line));
+    }
+
     void pcallInitializeIsIdempotent() {
         EzEngine engine;
         const auto program = engine.compile(R"(
@@ -1459,6 +1569,10 @@ int main() {
         {"pcallWordReportsUnknownWordAndModule", pcallWordReportsUnknownWordAndModule},
         {"pcallWordCarriesLocationAndSnippet", pcallWordCarriesLocationAndSnippet},
         {"pcallInitializeIsIdempotent", pcallInitializeIsIdempotent},
+        {"aLetInsideAnIfDoesNotOutliveIt", aLetInsideAnIfDoesNotOutliveIt},
+        {"aLoopBodyStartsEachIterationWithTheSameBindings", aLoopBodyStartsEachIterationWithTheSameBindings},
+        {"aBlockLocalIsStillNotVisibleToACallee", aBlockLocalIsStillNotVisibleToACallee},
+        {"aBranchFrameNamesTheLineOfItsIf", aBranchFrameNamesTheLineOfItsIf},
         {"everyWordCallGetsItsOwnFrame", everyWordCallGetsItsOwnFrame},
         {"aCallLeavesTheFrameStackWhereItFoundIt", aCallLeavesTheFrameStackWhereItFoundIt},
         {"aRunningFrameNamesItsWordAndCallSite", aRunningFrameNamesItsWordAndCallSite},

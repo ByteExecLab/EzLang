@@ -1,0 +1,17 @@
+; A let inside a block belongs to that block: gone after endif, fresh each
+; iteration, and set inside a loop still reaches the word's own binding.
+0 let total
+
+1 1 = if
+    42 let branchOnly
+    branchOnly print
+endif
+
+5 while dup 0 > do
+    let i
+    total i + set total
+    i 1 -
+end
+drop
+
+total print

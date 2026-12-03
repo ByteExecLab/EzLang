@@ -1155,7 +1155,10 @@ void Interpreter::executeIf() {
     // Collect tokens
     auto [ifBranch, elseBranch] = collectIfElseEndif(ifIndex);
 
-    ControlSignal signal = executeBlock(conditionIsTrue ? ifBranch : elseBranch);
+    // The branch that runs gets a frame of its own: a `let` inside it is not
+    // visible after the `endif`.
+    const Token& opener = m_tokens[ifIndex];
+    ControlSignal signal = executeBlockScoped(conditionIsTrue ? ifBranch : elseBranch, opener);
 
     if (signal != ControlSignal::None) {
         m_controlSignal = signal;
@@ -1173,6 +1176,8 @@ void Interpreter::executeIf() {
 }
 
 void Interpreter::executeWhile() {
+    // The body's frame is entered where the `while` is written.
+    const Token whileOpener = m_tokens[m_pos];
     consume(TokenType::WHILE, "[ERROR]: Expected WHILE operation");
 
     const std::vector<Token> conditionTokens = collectUntil(TokenType::DO);
@@ -1204,8 +1209,9 @@ void Interpreter::executeWhile() {
             break; // Exit loop normally
         }
 
-        // Execute body
-        ControlSignal bodySig = executeBlock(bodyTokens);
+        // Execute body, in a frame of its own: every iteration starts with the
+        // bindings the first one did.
+        ControlSignal bodySig = executeBlockScoped(bodyTokens, whileOpener);
 
         if (bodySig == ControlSignal::Continue) {
             // Just restart the loop
@@ -1433,12 +1439,13 @@ void Interpreter::executeIdentifier() {
     const Token& identToken = m_tokens[m_pos];
     const std::string name = std::get<std::string>(identToken.value);
 
-    // Bare identifiers first resolve against the current local frame.
-    // This keeps locals frame-scoped and prevents implicit reads from globals.
-    auto& locals = currentFrame().locals;
-    if (const auto itLocal = locals.find(name); itLocal != locals.end()) {
+    // Bare identifiers first resolve against the local frames. This keeps
+    // locals frame-scoped and prevents implicit reads from globals: a word call
+    // sees only its own call's locals, while a block body sees those of the
+    // call it runs inside.
+    if (const StackValue* local = findLocal(name)) {
         ++m_pos; // consume IDENTIFIER
-        m_stack.push(itLocal->second);
+        m_stack.push(*local);
         return;
     }
 
@@ -1952,9 +1959,8 @@ void Interpreter::executeSet() {
     const Token nameTok = consume(TokenType::IDENTIFIER, "[INTERPRETER][ERROR]: Expected identifier name after 'set'");
     const std::string name = std::get<std::string>(nameTok.value);
 
-    auto &locals = currentFrame().locals;
-    const auto it  = locals.find(name);
-    if (it == locals.end()) {
+    StackValue* local = findWritableLocal(name);
+    if (local == nullptr) {
         throw std::runtime_error("[INTERPRETER][ERROR]: 'set " + name + "': local not defined in this frame");
     }
 
@@ -1963,7 +1969,7 @@ void Interpreter::executeSet() {
     }
 
     const StackValue value = m_stack.pop();
-    it->second = value;
+    *local = value;
 }
 
 ControlSignal Interpreter::executeBlock(const std::vector<Token> &block) {
@@ -2036,6 +2042,20 @@ bool Interpreter::isTruly(const StackValue &value) {
     return false;
 }
 
+ControlSignal Interpreter::executeBlockScoped(const std::vector<Token>& block, const Token& opener) {
+    // A block body is one frame, and the frame is entered where the block is
+    // written: that is what a reader of the frame stack wants to see.
+    const std::string module = tokenModule(opener, currentModuleName());
+    pushFrame({}, module, opener.line, opener.column, FrameKind::Block);
+
+    struct LeaveFrame {
+        Interpreter& interpreter;
+        ~LeaveFrame() { interpreter.popFrame(); }
+    } leaveFrame{*this};
+
+    return executeBlock(block);
+}
+
 std::vector<Token> Interpreter::collectUntil(const TokenType endType) {
     std::vector<Token> out;
 
@@ -2062,16 +2082,52 @@ size_t Interpreter::frameDepth() const {
     return m_frames.size();
 }
 
+StackValue* Interpreter::findLocal(const std::string& name) {
+    for (size_t depth = m_frames.size(); depth-- > 0;) {
+        Frame& frame = m_frames[depth];
+
+        if (const auto it = frame.locals.find(name); it != frame.locals.end()) {
+            return &it->second;
+        }
+
+        // A word frame is the end of the chain: its locals are its own call's.
+        if (frame.kind != FrameKind::Block || depth == frame.parentDepth) {
+            break;
+        }
+
+        depth = frame.parentDepth + 1; // the loop's -- takes it to the parent
+    }
+
+    return nullptr;
+}
+
+StackValue* Interpreter::findWritableLocal(const std::string& name) {
+    return findLocal(name);
+}
+
 std::vector<Frame> Interpreter::callFrames() const {
     return m_frames;
 }
 
-void Interpreter::pushFrame(std::string word, std::string module, const size_t line, const size_t column) {
+void Interpreter::pushFrame(std::string word, std::string module, const size_t line, const size_t column,
+                            const FrameKind kind) {
     Frame frame;
     frame.word = std::move(word);
+    frame.kind = kind;
     frame.module = std::move(module);
     frame.line = line;
     frame.column = column;
+
+    // Only a block body chains to the frame it runs inside. A word call does
+    // not: its locals are its own, which is the isolation a call has.
+    //
+    // A parent is addressed by depth, never by pointer: `m_frames` is a vector,
+    // so every frame in it moves when it grows, and a pointer taken before a
+    // nested call would dangle. The depth is stable for as long as the frame
+    // below is alive, which is exactly as long as this frame is.
+    const bool chains = kind == FrameKind::Block && !m_frames.empty();
+    frame.parentDepth = chains ? m_frames.size() - 1 : 0;
+
     m_frames.push_back(std::move(frame));
 }
 
