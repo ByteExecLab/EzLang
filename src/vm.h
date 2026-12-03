@@ -83,20 +83,12 @@ private:
     [[nodiscard]] StackValue* findWritableLocal(const std::string& name);
 
     /**
-     * A loop the program is inside, so `break` and `continue` know where to go.
+     * Whether the condition being tested belongs to a `while`.
      *
-     * A break is compiled as a jump to just past the loop; a continue as a jump
-     * to the loop's condition, which is the instruction the loop jumps back to.
+     * A loop's condition fails to find a value differently from an `if`'s, and
+     * the interpreter names them differently, so the VM's two tests do too.
      */
-    /** Whether the condition being tested belongs to an `if` or a `while`. */
     bool m_inWhileCondition = false;
-
-    struct LoopContext {
-        std::size_t breakJump = 0;     // the instruction to patch once the loop ends
-        std::size_t continueTarget = 0; // where a `continue` goes
-    };
-
-    std::vector<LoopContext> m_loops;
 
     BytecodeProgram m_program;
     Stack m_stack;
