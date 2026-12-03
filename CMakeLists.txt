@@ -106,6 +106,13 @@ if (EZLANG_BUILD_SMOKE_TESTS)
     target_link_libraries(ezlang_error_tests PRIVATE ezlang_core)
 
     add_test(NAME ezlang_error_tests COMMAND ezlang_error_tests)
+
+    # The CLI's error output: editor integrations parse it, so its shape is a
+    # contract of its own (links ezlang_cli, like host_io_tests).
+    add_executable(ezlang_cli_format_tests tests/cli_format_tests.cpp)
+    target_link_libraries(ezlang_cli_format_tests PRIVATE ezlang_cli)
+
+    add_test(NAME ezlang_cli_format_tests COMMAND ezlang_cli_format_tests)
 endif ()
 
 function(ezlang_apply_platform_linking target_name)
@@ -159,6 +166,10 @@ endif ()
 
 if (TARGET ezlang_host_io_tests)
     ezlang_apply_platform_linking(ezlang_host_io_tests)
+endif ()
+
+if (TARGET ezlang_cli_format_tests)
+    ezlang_apply_platform_linking(ezlang_cli_format_tests)
 endif ()
 
 if (TARGET ezlang_error_tests)

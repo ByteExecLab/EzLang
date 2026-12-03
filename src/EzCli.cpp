@@ -54,6 +54,22 @@ namespace {
         return "unknown";
     }
 
+} // namespace
+
+namespace ezcli {
+    std::string quoteForConsole(const std::string& value) {
+        std::string quoted = "\"";
+        for (const char c : value) {
+            if (c == '"') {
+                quoted += "\\\"";
+            } else {
+                quoted += c;
+            }
+        }
+        quoted += '"';
+        return quoted;
+    }
+
     void printEzError(const EzError& error, std::ostream& out) {
         out << "[ERROR]: " << phaseToString(error.phase) << " error encountered!\n";
         out << "Message      : " << error.message << "\n";

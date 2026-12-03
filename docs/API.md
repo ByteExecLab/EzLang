@@ -373,6 +373,36 @@ The build has two layers, and embedders link only the first:
 about the CLI. Anything an embedder needs to override — source text, imports,
 capabilities, output, input — is a parameter of the engine API below.
 
+### The CLI's error format
+
+`ezlang_cli` renders errors for a terminal, and that text is what editor
+integrations parse to place diagnostics:
+
+```cpp
+void ezcli::printEzError(const EzError& error, std::ostream& out);
+```
+
+```
+[ERROR]: runtime error encountered!
+Message      : [ERROR]: array-get expects table under index
+Module       : /src/main.ez
+Line         : 5
+Column       : 8
+      inner
+           ^
+Trace        :
+  1. inner  (/src/main.ez:5:8)
+  2. outer  (/src/main.ez:7:6)
+```
+
+`Line` and `Column` are omitted when the error has no position (a load error
+that could not open the file), so a parser must treat a missing field as "no
+position" rather than as line 0. `tests/cli_format_tests.cpp` pins this shape;
+changing it means changing the parsers that read it.
+
+An embedder that wants errors as data should use `EzError` directly — this
+format is for text output only.
+
 ### `EzEngineConfig`
 
 ```cpp

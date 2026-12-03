@@ -8,6 +8,8 @@
 #include <iosfwd>
 #include <string>
 
+#include "EzError.h"
+
 /**
  * Command-line front end for the engine.
  *
@@ -60,6 +62,25 @@ namespace ezcli {
 
     /** Runs the CLI over argv; the return value is the process exit code. */
     int runMain(int argc, char** argv);
+
+    /**
+     * Renders a structured error the way the CLI prints it:
+     *
+     *     [ERROR]: runtime error encountered!
+     *     Message      : ...
+     *     Module       : /src/main.ez
+     *     Line         : 4
+     *     Column       : 9
+     *         boom
+     *             ^
+     *     Trace        :
+     *       1. inner  (/src/main.ez:4:9)
+     *
+     * This is the CLI's error format, not part of the engine's contract: the
+     * engine hands back an EzError, and each front end decides how to show it.
+     * Editor integrations parse this output, so its shape is a contract too.
+     */
+    void printEzError(const EzError& error, std::ostream& out);
 }
 
 #endif //EZLANG_EZCLI_H
