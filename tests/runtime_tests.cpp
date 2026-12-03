@@ -435,6 +435,129 @@ end
                 std::to_string(branch.line));
     }
 
+    void letBindsIntoTheCallAndNowhereElse() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word declare 0
+    7 let made
+    made
+end
+word readIt 0
+    made
+end
+)", "let_scope.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "let_scope initialize");
+
+        // The declaring call sees its own local...
+        const auto declared = runtime.pcallWord("declare");
+        requireOk(declared, "declare");
+        require(requireInt(declared.values.at(0), "declare") == 7, "declare should return its local");
+
+        // ...and the next call does not: `let` never reaches a module global,
+        // so nothing outside that call can see the name.
+        const auto other = runtime.pcallWord("readIt");
+        require(!other.ok, "a let must not create a global another call can read");
+        require(other.error.has_value(), "the failure should carry an error");
+        require(other.error->message.find("made") != std::string::npos,
+                "the failure should name the local, got '" + other.error->message + "'");
+    }
+
+    void letNeverWritesAGlobal() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+10 var x
+word shadow 0
+    99 let x
+    x
+end
+word readGlobal 0
+    @x
+end
+)", "let_global.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "let_global initialize");
+
+        const auto shadowed = runtime.pcallWord("shadow");
+        requireOk(shadowed, "shadow");
+        require(requireInt(shadowed.values.at(0), "shadow") == 99,
+                "a local of the same name should win inside the call");
+
+        const auto global = runtime.pcallWord("readGlobal");
+        requireOk(global, "readGlobal");
+        require(requireInt(global.values.at(0), "readGlobal") == 10,
+                "`let x` must not have written the global x");
+    }
+
+    void aSecondLetInTheSameFrameIsAnError() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word twice 0
+    1 let x
+    2 let x
+    x
+end
+)", "let_twice.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+
+        // Rebinding is what `set` is for, so a second `let` is a mistake worth
+        // reporting rather than a quiet overwrite.
+        const auto result = runtime.pcallWord("twice");
+        require(!result.ok, "a second let of the same name should fail");
+        require(result.error.has_value(), "the failure should carry an error");
+        require(result.error->message.find("already a local") != std::string::npos,
+                "the failure should say the local already exists, got '" + result.error->message + "'");
+        require(result.error->message.find("set x") != std::string::npos,
+                "the failure should point at `set`, got '" + result.error->message + "'");
+    }
+
+    void setChangesALocalItCanSeeAndNothingElse() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word counted 0
+    0 let n
+    3 while dup 0 > do
+        n 1 + set n
+        1 -
+    end
+    drop
+    n
+end
+)", "set_scope.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "set_scope initialize");
+
+        // `set n` runs in the loop body's frame but changes the call's `n`:
+        // a block sees the call it runs in, which is what a counter needs.
+        const auto result = runtime.pcallWord("counted");
+        requireOk(result, "counted");
+        require(requireInt(result.values.at(0), "counted") == 3, "the counter should have reached 3");
+    }
+
+    void setOfAnUnknownNameFails() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+10 var x
+word broken 0
+    99 set x
+end
+)", "set_unknown.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+
+        // `set` never falls back to a global: changing a module global is
+        // spelled `! x`, so a `set` that finds no local is a mistake.
+        const auto result = runtime.pcallWord("broken");
+        require(!result.ok, "set of a global name with no local should fail");
+        require(result.error.has_value(), "the failure should carry an error");
+        require(result.error->message.find("not defined") != std::string::npos,
+                "the failure should say the local is not defined, got '" + result.error->message + "'");
+    }
+
     void pcallInitializeIsIdempotent() {
         EzEngine engine;
         const auto program = engine.compile(R"(
@@ -1569,6 +1692,11 @@ int main() {
         {"pcallWordReportsUnknownWordAndModule", pcallWordReportsUnknownWordAndModule},
         {"pcallWordCarriesLocationAndSnippet", pcallWordCarriesLocationAndSnippet},
         {"pcallInitializeIsIdempotent", pcallInitializeIsIdempotent},
+        {"letBindsIntoTheCallAndNowhereElse", letBindsIntoTheCallAndNowhereElse},
+        {"letNeverWritesAGlobal", letNeverWritesAGlobal},
+        {"aSecondLetInTheSameFrameIsAnError", aSecondLetInTheSameFrameIsAnError},
+        {"setChangesALocalItCanSeeAndNothingElse", setChangesALocalItCanSeeAndNothingElse},
+        {"setOfAnUnknownNameFails", setOfAnUnknownNameFails},
         {"aLetInsideAnIfDoesNotOutliveIt", aLetInsideAnIfDoesNotOutliveIt},
         {"aLoopBodyStartsEachIterationWithTheSameBindings", aLoopBodyStartsEachIterationWithTheSameBindings},
         {"aBlockLocalIsStillNotVisibleToACallee", aBlockLocalIsStillNotVisibleToACallee},

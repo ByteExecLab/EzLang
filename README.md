@@ -79,9 +79,14 @@ drop
 - `value var name` declares a module-local global and stores `value` in it, so `0 var x` is the same as `0 ! x`
 - explicit global load with `@name`
 - explicit global store with `value ! name`
-- frame-local `let name`
-- frame-local update with `set name`
-- bare identifier local reads from the current frame when a local exists
+- frame-local `let name`: binds into the frame of the call that runs it, and
+  nowhere else — never a global, never another call, and a second `let` of the
+  same name is an error (use `set`)
+- frame-local update with `set name`: changes a local the frame can see, block
+  frames included, and never falls back to a global
+- bare identifier local reads from the current frame when a local exists; a
+  bare name that is not a local resolves as a word, and a global is always read
+  with `@name`
 
 ### Words
 - define words with `word <name> <arity> ... end`

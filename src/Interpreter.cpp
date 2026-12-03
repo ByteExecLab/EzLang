@@ -1950,7 +1950,20 @@ void Interpreter::executeLet() {
     }
 
     const StackValue value = m_stack.pop();
-    currentFrame().locals[name] = value;
+
+    // `let` binds into this call's own frame, and only there. It never writes
+    // a global, never reaches a block it does not own, and never rebinds a
+    // name the same frame already holds: `set` is how a local changes, and a
+    // second `let` is a mistake, not a quiet reassignment.
+    Frame& frame = currentFrame();
+    if (frame.locals.contains(name)) {
+        throw std::runtime_error(
+            "[INTERPRETER][ERROR]: 'let " + name + "': already a local in this frame; "
+            "use 'set " + name + "' to change it"
+        );
+    }
+
+    frame.locals[name] = value;
 }
 
 void Interpreter::executeSet() {
@@ -2080,6 +2093,24 @@ Frame &Interpreter::currentFrame() {
 
 size_t Interpreter::frameDepth() const {
     return m_frames.size();
+}
+
+Frame* Interpreter::frameHoldingLocal(const std::string& name) {
+    for (size_t depth = m_frames.size(); depth-- > 0;) {
+        Frame& frame = m_frames[depth];
+
+        if (frame.locals.contains(name)) {
+            return &frame;
+        }
+
+        if (frame.kind != FrameKind::Block || depth == frame.parentDepth) {
+            break;
+        }
+
+        depth = frame.parentDepth + 1;
+    }
+
+    return nullptr;
 }
 
 StackValue* Interpreter::findLocal(const std::string& name) {

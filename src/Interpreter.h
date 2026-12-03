@@ -666,6 +666,9 @@ private:
      */
     StackValue* findLocal(const std::string& name);
 
+    /** The frame `findLocal` would find `name` in, or nullptr. */
+    Frame* frameHoldingLocal(const std::string& name);
+
     /**
      * The same, for writing: a block body may update a local it can see, which
      * is how a loop body's `set` reaches the word's own binding.

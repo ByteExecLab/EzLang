@@ -26,8 +26,8 @@ Open in M1:
 - `Interpreter::printRuntimeErrorContext` still writes to `std::cerr` directly; it is not part of the script output path, but a host that wants its errors elsewhere has to re-render `EzError` itself.
 
 ### M2. Proper Runtime Semantics
-- Finish real call frames for words in [`/D:/projects/tryit/ezlang/src/Interpreter.cpp`](D:/projects/tryit/ezlang/src/Interpreter.cpp): each word call gets an isolated frame, locals are readable, and `let`/`set` semantics are explicit.
-- Define variable lookup precedence for v1: local frame first, then globals, with explicit syntax preserved for globals if you keep `@name`.
+- [x] Real call frames for words in [`/D:/projects/tryit/ezlang/src/Interpreter.cpp`](D:/projects/tryit/ezlang/src/Interpreter.cpp): each word call gets an isolated frame that records its word and call site, `if`/`while` bodies get a block frame chained to the call they run in, and `let`/`set` semantics are explicit — `let` binds into one frame and refuses a rebind, `set` changes a local it can see and never falls back to a global.
+- [x] Variable lookup precedence for v1: the current call's locals (innermost block outward), then a word, then globals/imports by the module rules. Globals keep explicit syntax: `@name` reads, `value ! name` writes, so a local and a global of the same name never conflict.
 - Add a real public “call word” entrypoint so hosts can invoke named script functions directly instead of only running whole files.
 - Keep current language surface mostly stable; do not add major new syntax until frame/local semantics are correct.
 

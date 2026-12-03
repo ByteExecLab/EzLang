@@ -1122,6 +1122,28 @@ Call frames:
   `Interpreter::callFrames()` hands the stack to a host for a debugger, a test
   or a stack view, as a copy
 
+`let` and `set`:
+
+- `let name` takes the value on top of the stack and binds it into the frame of
+  the call that runs it. It never writes a global, never reaches another call's
+  frame, and never rebinds a name that frame already holds — a second `let` of
+  the same name is a runtime error that names `set`
+- `set name` changes an existing local the current frame can see, block frames
+  included, and fails with "local not defined" when there is none. It never
+  falls back to a global: that is spelled `value ! name`
+- both need a value on the stack and say so when there is none
+
+Variable lookup precedence, highest first:
+
+1. the current call's own locals, innermost block frame outward
+2. the word being called — a bare name that is not a local resolves as a word
+3. a visible module global (declared with `var`), then host bindings, then
+   imported names, by the module visibility rules above
+
+A global is never read by bare name: `@name` reads it and `value ! name` writes
+it. So a local and a global of the same name never fight — the local wins inside
+the call that declared it, and `@name` still reaches the global.
+
 Block scope:
 
 - an `if`/`else` branch and a `while` body each run in a frame of their own

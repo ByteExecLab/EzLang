@@ -170,6 +170,11 @@ callee cannot read its caller's locals, and a local is gone when the call
 returns. A failing call unwinds its frames too: `pcallWord` never leaves the
 stack deeper than it found it.
 
+`let` binds into one frame and a second `let` of the same name is an error;
+`set` changes a local the frame can see and never falls back to a global, which
+is spelled `! name`. A global is always read with `@name`, so a local and a
+global of the same name cannot conflict.
+
 An `if`/`else` branch and a `while` body get a frame of their own too
 (`FrameKind::Block`), which is what makes a block's `let` block-scoped without
 making a loop body forget the call it runs in: a body sees the enclosing call's
