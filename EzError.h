@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 enum class EzErrorPhase {
     Load,
@@ -28,6 +29,21 @@ struct EzSourceLocation {
 };
 
 /**
+ * One word on the way to a failure.
+ *
+ * Runtime errors record the words that were running when the failure
+ * happened, innermost first, so a host can show `main -> helper -> crash`
+ * instead of a single line. `line` and `column` are where that word was
+ * called from.
+ */
+struct EzCallFrame {
+    std::string word;
+    std::string module;
+    size_t line = 0;
+    size_t column = 0;
+};
+
+/**
  * One host-facing failure.
  *
  * This is the single structured error type at the engine boundary: it is what
@@ -39,6 +55,13 @@ struct EzError {
     std::string message;
     EzSourceLocation location;
     std::string snippet;
+    /**
+     * The words that were running when the failure happened, innermost first.
+     *
+     * Only runtime failures filled in by the interpreter have a trace; compile
+     * phases leave it empty. The innermost entry repeats the failing word.
+     */
+    std::vector<EzCallFrame> trace;
 };
 
 /**

@@ -1423,6 +1423,9 @@ void Interpreter::executeIdentifier() {
     }
 
     if (const auto* word = findVisibleWord(currentModuleName(), name)) {
+        // The call site is this token, and `m_pos` moves off it as soon as the
+        // word is consumed: take it now, not from inside the call.
+        const CallScope callScope(*this, name, locationAt(m_pos));
         ++m_pos; // consume IDENTIFIER
         const ControlSignal sig = invokeUserWord(name, *word);
 
@@ -1443,6 +1446,7 @@ void Interpreter::executeIdentifier() {
     }
 
     if (const auto itNative = m_nativeWords.find(name); itNative != m_nativeWords.end()) {
+        const CallScope callScope(*this, name, locationAt(m_pos));
         ++m_pos; // consume IDENTIFIER
         const ControlSignal sig = invokeNativeWord(name, itNative->second);
 
@@ -1576,11 +1580,15 @@ std::vector<StackValue> Interpreter::callWordFrom(const std::string& moduleName,
                                                   const std::vector<StackValue>& args) {
     ModuleScope scope(*this, moduleName);
     if (moduleRuntime(moduleName) == nullptr) {
-        throw std::runtime_error("[ERROR]: Unknown module '" + moduleName + "'");
+        const CallScope callScope(*this, name, EzSourceLocation{moduleName, 0, 0});
+        throw makeRuntimeException("[ERROR]: Unknown module '" + moduleName + "'");
     }
 
     if (!m_nativeWords.contains(name) && !findVisibleWord(moduleName, name)) {
-        throw std::runtime_error("[ERROR]: Unknown word '" + name + "'");
+        // Rejected before `callWordImpl` records the call, so report it here to
+        // keep the trace of a host-initiated failure.
+        const CallScope callScope(*this, name, EzSourceLocation{moduleName, 0, 0});
+        throw makeRuntimeException("[ERROR]: Unknown word '" + name + "'");
     }
 
     return callWordImpl(name, args);
@@ -1596,7 +1604,8 @@ std::vector<StackValue> Interpreter::callWordInModule(const std::string& moduleN
     if (!m_nativeWords.contains(name)) {
         const auto module = moduleRuntime(moduleName);
         if (!module || !module->words.contains(name)) {
-            throw std::runtime_error("[ERROR]: Unknown word '" + name + "' in module '" + moduleName + "'");
+            const CallScope callScope(*this, name, EzSourceLocation{moduleName, 0, 0});
+            throw makeRuntimeException("[ERROR]: Unknown word '" + name + "' in module '" + moduleName + "'");
         }
     }
     return callWordImpl(name, args);
@@ -1623,6 +1632,12 @@ std::vector<StackValue> Interpreter::callWordImpl(const std::string& name, const
     for (const auto& arg : args) {
         m_stack.push(arg);
     }
+
+    // A host call has no invoking token, so it is recorded against the module
+    // it enters: the trace still shows which word the host was running.
+    const CallScope callScope(*this, name, EzSourceLocation{
+        m_rootModuleName.empty() ? m_moduleName : m_rootModuleName, 0, 0
+    });
 
     try {
         ControlSignal sig = ControlSignal::None;
@@ -2082,20 +2097,27 @@ std::pair<std::vector<Token>, std::vector<Token>> Interpreter::collectIfElseEndi
 
 ControlSignal Interpreter::invokeUserWord(const std::string& name, const WordDef& def) {
     const auto moduleName = def.moduleName.empty() ? currentModuleName() : def.moduleName;
+    // The caller already recorded this call's site: it reads the invoking
+    // token before consuming it, which this function no longer sees.
+    const auto previousErrorPos = m_errorPos;
+
+    const auto reportFailure = [&](const std::string& message) {
+        m_errorPos = previousErrorPos;
+        return makeRuntimeException(message);
+    };
+
     const auto module = moduleRuntime(moduleName);
     if (!module) {
-        throw std::runtime_error("[ERROR]: Word '" + name + "' has no module environment");
+        throw reportFailure("[ERROR]: Word '" + name + "' has no module environment");
     }
 
-    const auto previousErrorPos = m_errorPos;
     m_errorPos = static_cast<size_t>(-1);
 
     {
         ModuleScope scope(*this, moduleName);
 
         if (def.arity > 0 && static_cast<int>(m_stack.size()) < def.arity) {
-            m_errorPos = previousErrorPos;
-            throw std::runtime_error(
+            throw reportFailure(
                 "[ERROR]: Word '" + name + "' expects " +
                 std::to_string(def.arity) + " argument(s) on the stack, but only " +
                 std::to_string(m_stack.size()) + " present"
@@ -2103,8 +2125,7 @@ ControlSignal Interpreter::invokeUserWord(const std::string& name, const WordDef
         }
 
         if (m_callDepth >= m_maxCallDepth) {
-            m_errorPos = previousErrorPos;
-            throw makeRuntimeException("[ERROR]: Maximum call depth exceeded");
+            throw reportFailure("[ERROR]: Maximum call depth exceeded");
         }
 
         pushFrame();
@@ -2673,8 +2694,49 @@ EzException Interpreter::makeRuntimeException(const std::string& message) {
         .phase = EzErrorPhase::Runtime,
         .message = message,
         .location = std::move(location),
-        .snippet = std::move(snippet)
+        .snippet = std::move(snippet),
+        .trace = callTrace()
     });
+}
+
+EzSourceLocation Interpreter::locationAt(const size_t pos) const {
+    if (pos >= m_tokens.size()) {
+        return EzSourceLocation{m_moduleName, 0, 0};
+    }
+
+    const Token& token = m_tokens[pos];
+    return EzSourceLocation{tokenModule(token, m_moduleName), token.line, token.column};
+}
+
+std::vector<EzCallFrame> Interpreter::callTrace() const {
+    std::vector<EzCallFrame> trace;
+    trace.reserve(m_callStack.size());
+
+    for (auto it = m_callStack.rbegin(); it != m_callStack.rend(); ++it) {
+        trace.push_back(EzCallFrame{
+            .word = it->word,
+            .module = it->module,
+            .line = it->line,
+            .column = it->column
+        });
+    }
+
+    return trace;
+}
+
+Interpreter::CallScope::CallScope(Interpreter& interpreter,
+                                  const std::string& word,
+                                  const EzSourceLocation& site)
+    : m_interpreter(interpreter) {
+    m_interpreter.m_callStack.push_back(CallSite{word, site.module, site.line, site.column});
+}
+
+Interpreter::CallScope::~CallScope() {
+    // Pop unconditionally: the stack is unwound by destruction, so a failure
+    // between construction and the end of the scope leaves it balanced.
+    if (!m_interpreter.m_callStack.empty()) {
+        m_interpreter.m_callStack.pop_back();
+    }
 }
 
 void Interpreter::printRuntimeErrorContext(const size_t line, const size_t column) const {

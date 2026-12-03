@@ -22,8 +22,15 @@
     <generated>
       <config projectName="ezlang" targetName="ezlang_core" />
       <config projectName="ezlang" targetName="ezlang_embed_basic" />
+      <config projectName="ezlang" targetName="ezlang_host_io_tests" />
+      <config projectName="ezlang" targetName="ezlang_error_tests" />
+      <config projectName="ezlang" targetName="ezlang_cli" />
       <config projectName="ezlang" targetName="ezlang" />
       <config projectName="ezlang" targetName="ezlang_embed_smoke" />
+      <config projectName="ezlang" targetName="ezlang_embed_modules" />
+      <config projectName="ezlang" targetName="ezlang_runtime_tests" />
+      <config projectName="ezlang" targetName="ezlang_embed_sandbox" />
+      <config projectName="ezlang" targetName="ezlang_embed_values" />
     </generated>
   </component>
   <component name="CMakeSettings" AUTO_RELOAD="true">
@@ -34,15 +41,11 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="e879248a-9567-47e7-b0a3-b9d5f6463c05" name="Changes" comment="Add all language features example">
+      <change beforePath="$PROJECT_DIR$/.idea/editor.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/editor.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/ezlang.iml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/ezlang.iml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/misc.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/misc.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Common.h" beforeDir="false" afterPath="$PROJECT_DIR$/Common.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/EzRuntime.cpp" beforeDir="false" afterPath="$PROJECT_DIR$/EzRuntime.cpp" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/EzRuntime.h" beforeDir="false" afterPath="$PROJECT_DIR$/EzRuntime.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Interpreter.cpp" beforeDir="false" afterPath="$PROJECT_DIR$/Interpreter.cpp" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Interpreter.h" beforeDir="false" afterPath="$PROJECT_DIR$/Interpreter.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docs/API.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/API.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/tests/embed_smoke.cpp" beforeDir="false" afterPath="$PROJECT_DIR$/tests/embed_smoke.cpp" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ROADMAP.md" beforeDir="false" afterPath="$PROJECT_DIR$/ROADMAP.md" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -94,6 +97,9 @@
     <setting file="file://$PROJECT_DIR$/std/platfrom_io.cpp" root0="FORCE_HIGHLIGHTING" />
     <setting file="file://$PROJECT_DIR$/tokenizer.cpp" root0="FORCE_HIGHLIGHTING" />
     <setting file="file://$PROJECT_DIR$/tokenizer.h" root0="FORCE_HIGHLIGHTING" />
+    <setting file="mock://E:/projects/tryit/ezlang/EzRuntime.cpp" root0="SKIP_HIGHLIGHTING" />
+    <setting file="mock://E:/projects/tryit/ezlang/Interpreter.cpp" root0="SKIP_HIGHLIGHTING" />
+    <setting file="mock://E:/projects/tryit/ezlang/Loader.cpp" root0="SKIP_HIGHLIGHTING" />
   </component>
   <component name="MacroExpansionManager">
     <option name="directoryName" value="mjJxixGL" />
@@ -101,6 +107,65 @@
   <component name="McpProjectServerCommands">
     <commands />
     <urls />
+  </component>
+  <component name="NextEditCompletionFeaturesState">
+    <decayedCancelled>
+      <entry key="MS100" value="1.4196185851033154" />
+      <entry key="MS500" value="2.799464750862894" />
+      <entry key="S2" value="4.654287216758673" />
+      <entry key="S5" value="6.0086687748962335" />
+      <entry key="S10" value="10.510072997530738" />
+      <entry key="S30" value="29.998456580804227" />
+      <entry key="S60" value="43.361674572017336" />
+      <entry key="M2" value="52.86424396641271" />
+      <entry key="M5" value="59.784298867814535" />
+      <entry key="M10" value="62.373296896909864" />
+      <entry key="M15" value="63.527743407929705" />
+      <entry key="M30" value="66.52933234904188" />
+      <entry key="H1" value="71.43405291088865" />
+      <entry key="H2" value="76.55393911135684" />
+      <entry key="H4" value="83.27192957985046" />
+      <entry key="D1" value="155.6505816381197" />
+      <entry key="W1" value="208.91034407426267" />
+    </decayedCancelled>
+    <decayedSelected>
+      <entry key="MS100" value="0.0" />
+      <entry key="MS500" value="0.0" />
+      <entry key="S2" value="0.0" />
+      <entry key="S5" value="1.7550820445804987E-279" />
+      <entry key="S10" value="4.18936993422698E-140" />
+      <entry key="S30" value="3.473091596537991E-47" />
+      <entry key="S60" value="5.893294152286971E-24" />
+      <entry key="M2" value="2.4276107909397187E-12" />
+      <entry key="M5" value="2.259808426439614E-5" />
+      <entry key="M10" value="0.004753744236325307" />
+      <entry key="M15" value="0.028272043990072333" />
+      <entry key="M30" value="0.1681429272708707" />
+      <entry key="H1" value="0.4100543497169653" />
+      <entry key="H2" value="0.6424030802683388" />
+      <entry key="H4" value="0.8826350353886349" />
+      <entry key="D1" value="3.0333349778818177" />
+      <entry key="W1" value="4.634463045347692" />
+    </decayedSelected>
+    <decayedShown>
+      <entry key="MS100" value="1.3751708236627314" />
+      <entry key="MS500" value="2.7529179490963656" />
+      <entry key="S2" value="4.635880509417613" />
+      <entry key="S5" value="5.999749887431269" />
+      <entry key="S10" value="10.503285855369395" />
+      <entry key="S30" value="29.992962328893388" />
+      <entry key="S60" value="43.35779792152566" />
+      <entry key="M2" value="52.86189861468342" />
+      <entry key="M5" value="59.7832635511928" />
+      <entry key="M10" value="62.377474604590496" />
+      <entry key="M15" value="63.55554010764428" />
+      <entry key="M30" value="66.69696895818286" />
+      <entry key="H1" value="71.8436174434673" />
+      <entry key="H2" value="77.19598183579451" />
+      <entry key="H4" value="84.15431966069765" />
+      <entry key="D1" value="158.683769353286" />
+      <entry key="W1" value="213.5447747523014" />
+    </decayedShown>
   </component>
   <component name="ProjectApplicationVersion">
     <option name="ide" value="CLion" />
@@ -127,6 +192,8 @@
   "keyToString": {
     "ASKED_SHARE_PROJECT_CONFIGURATION_FILES": "true",
     "CMake Application.ezlang.executor": "Run",
+    "CidrDebugProfileConversion": "true",
+    "CidrDebugProfileConversion262": "true",
     "ModuleVcsDetector.initialDetectionPerformed": "true",
     "RunOnceActivity.MCP Project settings loaded": "true",
     "RunOnceActivity.RadMigrateCodeStyle": "true",
@@ -144,23 +211,29 @@
     "ctest.advertisement.all.test.configuration.is.created": "true",
     "git-widget-placeholder": "devel",
     "ignore.virus.scanning.warn.message": "true",
-    "last_opened_file_path": "D:/projects/tryit/ezlang",
+    "last_opened_file_path": "E:/projects/tryit/ezlang",
     "node.js.detected.package.eslint": "true",
     "node.js.detected.package.tslint": "true",
     "node.js.selected.package.eslint": "(autodetect)",
     "node.js.selected.package.tslint": "(autodetect)",
     "nodejs_package_manager_path": "npm",
-    "settings.editor.selected.configurable": "preferences.pluginManager",
+    "python.packages.toolwindow.project.migrated.to.right.top.v2": "true",
+    "settings.editor.selected.configurable": "preferences.keymap",
     "vue.rearranger.settings.migration": "true"
   }
 }]]></component>
   <component name="RunManager" selected="CMake Application.ezlang">
-    <configuration default="true" type="CLionExternalRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true">
+    <configuration default="true" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true">
       <method v="2">
-        <option name="CLION.EXTERNAL.BUILD" enabled="true" />
+        <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
       </method>
     </configuration>
     <configuration name="ezlang" type="CMakeRunConfiguration" factoryName="Application" nameIsGenerated="true" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="ezlang" TARGET_NAME="ezlang" CONFIG_NAME="Release-MinGW-w" RUN_TARGET_PROJECT_NAME="ezlang" RUN_TARGET_NAME="ezlang">
+      <method v="2">
+        <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
+      </method>
+    </configuration>
+    <configuration name="ezlang_cli" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="ezlang" TARGET_NAME="ezlang_cli" CONFIG_NAME="Release-MinGW-w">
       <method v="2">
         <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
       </method>
@@ -175,12 +248,42 @@
         <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
       </method>
     </configuration>
+    <configuration name="ezlang_embed_modules" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="ezlang" TARGET_NAME="ezlang_embed_modules" CONFIG_NAME="Release-MinGW-w" RUN_TARGET_PROJECT_NAME="ezlang" RUN_TARGET_NAME="ezlang_embed_modules">
+      <method v="2">
+        <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
+      </method>
+    </configuration>
+    <configuration name="ezlang_embed_sandbox" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="ezlang" TARGET_NAME="ezlang_embed_sandbox" CONFIG_NAME="Release-MinGW-w" RUN_TARGET_PROJECT_NAME="ezlang" RUN_TARGET_NAME="ezlang_embed_sandbox">
+      <method v="2">
+        <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
+      </method>
+    </configuration>
     <configuration name="ezlang_embed_smoke" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="ezlang" TARGET_NAME="ezlang_embed_smoke" CONFIG_NAME="Release-MinGW-w" RUN_TARGET_PROJECT_NAME="ezlang" RUN_TARGET_NAME="ezlang_embed_smoke">
       <method v="2">
         <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
       </method>
     </configuration>
-    <configuration name="All CTest" type="CTestRunConfiguration" factoryName="CTestRun" PROGRAM_PARAMS="--extra-verbose" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" WORKING_DIR="file://$CMakeCurrentLocalGenerationDir$" PASS_PARENT_ENVS_2="true" RUN_PATH="$CTestCurrentExecutableName$" EXPLICIT_BUILD_TARGET_NAME="all" TEST_MODE="SUITE_TEST">
+    <configuration name="ezlang_embed_values" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="ezlang" TARGET_NAME="ezlang_embed_values" CONFIG_NAME="Release-MinGW-w" RUN_TARGET_PROJECT_NAME="ezlang" RUN_TARGET_NAME="ezlang_embed_values">
+      <method v="2">
+        <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
+      </method>
+    </configuration>
+    <configuration name="ezlang_error_tests" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="ezlang" TARGET_NAME="ezlang_error_tests" CONFIG_NAME="Release-MinGW-w" RUN_TARGET_PROJECT_NAME="ezlang" RUN_TARGET_NAME="ezlang_error_tests">
+      <method v="2">
+        <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
+      </method>
+    </configuration>
+    <configuration name="ezlang_host_io_tests" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="ezlang" TARGET_NAME="ezlang_host_io_tests" CONFIG_NAME="Release-MinGW-w" RUN_TARGET_PROJECT_NAME="ezlang" RUN_TARGET_NAME="ezlang_host_io_tests">
+      <method v="2">
+        <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
+      </method>
+    </configuration>
+    <configuration name="ezlang_runtime_tests" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="ezlang" TARGET_NAME="ezlang_runtime_tests" CONFIG_NAME="Release-MinGW-w" RUN_TARGET_PROJECT_NAME="ezlang" RUN_TARGET_NAME="ezlang_runtime_tests">
+      <method v="2">
+        <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
+      </method>
+    </configuration>
+    <configuration name="All CTest" type="CTestRunConfiguration" factoryName="CTestRun" PROGRAM_PARAMS="--extra-verbose" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" WORKING_DIR="file://$CMakeCurrentLocalGenerationDir$" PASS_PARENT_ENVS_2="true" CONFIG_NAME="Release-MinGW-w" RUN_PATH="$CTestCurrentExecutableName$" EXPLICIT_BUILD_TARGET_NAME="all" TEST_MODE="SUITE_TEST">
       <method v="2">
         <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
         <option name="BeforeTestRunTask" enabled="true" />
@@ -203,9 +306,16 @@
     </configuration>
     <list>
       <item itemvalue="CMake Application.ezlang" />
+      <item itemvalue="CMake Application.ezlang_cli" />
       <item itemvalue="CMake Application.ezlang_core" />
       <item itemvalue="CMake Application.ezlang_embed_basic" />
+      <item itemvalue="CMake Application.ezlang_embed_modules" />
+      <item itemvalue="CMake Application.ezlang_embed_sandbox" />
       <item itemvalue="CMake Application.ezlang_embed_smoke" />
+      <item itemvalue="CMake Application.ezlang_embed_values" />
+      <item itemvalue="CMake Application.ezlang_error_tests" />
+      <item itemvalue="CMake Application.ezlang_host_io_tests" />
+      <item itemvalue="CMake Application.ezlang_runtime_tests" />
       <item itemvalue="CTest Application.All CTest" />
       <item itemvalue="Shell Script.run_tests.sh" />
     </list>
@@ -215,6 +325,32 @@
       </list>
     </recent_temporary>
   </component>
+  <component name="SelectedDebugProfileService"><![CDATA[{
+  "profileIdByStamp": [
+    {
+      "first": {
+        "##RUN_CONFIGURATION##": "CMake Application.ezlang",
+        "cmake": null
+      },
+      "second": "919c3f16-6b4e-4a5b-911a-bc61cc246ecd"
+    },
+    {
+      "first": {
+        "##RUN_CONFIGURATION##": "CMake Application.ezlang",
+        "cmake": "CMakeBuildProfile:Release-MinGW"
+      },
+      "second": "919c3f16-6b4e-4a5b-911a-bc61cc246ecd"
+    },
+    {
+      "first": {
+        "##RUN_CONFIGURATION##": "CMake Application.ezlang",
+        "cmake": "CMakeBuildProfile:Release-MinGW-w"
+      },
+      "second": "919c3f16-6b4e-4a5b-911a-bc61cc246ecd"
+    }
+  ],
+  "modificationCount": 3
+}]]></component>
   <component name="TaskManager">
     <task active="true" id="Default" summary="Default task">
       <changelist id="e879248a-9567-47e7-b0a3-b9d5f6463c05" name="Changes" comment="" />
@@ -271,7 +407,9 @@
       <workItem from="1770412463331" duration="931000" />
       <workItem from="1773430950151" duration="3543000" />
       <workItem from="1773944649372" duration="1552000" />
-      <workItem from="1774427905711" duration="32126000" />
+      <workItem from="1774427905711" duration="33439000" />
+      <workItem from="1777440343075" duration="4505000" />
+      <workItem from="1785139498009" duration="2563000" />
     </task>
     <task id="LOCAL-00001" summary="Ignore Linux line endings">
       <option name="closed" value="true" />
@@ -635,6 +773,7 @@
     <isAutomaticCheckingOnLaunch value="false" />
     <isAutomaticFoundErrors value="true" />
     <isAutomaticReloadCMake value="true" />
+    <isAutomaticBootstrapAfterUpdate value="false" />
   </component>
   <component name="Vcs.Log.Tabs.Properties">
     <option name="TAB_STATES">

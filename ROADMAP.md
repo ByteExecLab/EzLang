@@ -15,8 +15,10 @@
 
 - [x] Structured error returns instead of exit paths. Nothing in the engine calls `std::exit`/`abort` or prints an error. Failures below the token cursor (stack, native words, table helpers) throw `EzRuntimeFailure`; the interpreter turns it into an `EzException` with module/line/column/snippet at its first boundary, and `validateBlocks` throws a positioned `Parse` error directly instead of the engine scraping the message. The VM and the bytecode compiler are wrapped too, so `runVm` has the same contract as the interpreter path. `tests/error_tests.cpp` pins every phase through both the throwing and protected entry points.
 
+- [x] `EzError::trace`: runtime failures record the words that were running, innermost first, with each word's module, line and column. `CallScope` keeps the stack balanced through unwinding, and `ezcli` prints it as a `Trace:` block. Compile phases leave it empty.
+
 Open in M1:
-- The `EzError` "word call trace" field is not populated yet.
+- The trace stops at the interpreter: the VM path and host functions entered directly through `EzEngine` report a position but no word stack yet.
 - `Interpreter::printRuntimeErrorContext` still writes to `std::cerr` directly; it is not part of the script output path, but a host that wants its errors elsewhere has to re-render `EzError` itself.
 
 ### M2. Proper Runtime Semantics

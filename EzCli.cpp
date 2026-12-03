@@ -40,6 +40,28 @@ namespace {
         if (!error.snippet.empty()) {
             out << error.snippet;
         }
+        if (!error.trace.empty()) {
+            out << "Trace        :\n";
+
+            // Innermost first, the way the failure was reached.
+            for (size_t i = 0; i < error.trace.size(); ++i) {
+                const EzCallFrame& frame = error.trace[i];
+                out << "  " << (i + 1) << ". " << frame.word;
+
+                if (!frame.module.empty()) {
+                    out << "  (" << frame.module;
+                    if (frame.line != 0) {
+                        out << ":" << frame.line;
+                        if (frame.column != 0) {
+                            out << ":" << frame.column;
+                        }
+                    }
+                    out << ")";
+                }
+
+                out << "\n";
+            }
+        }
     }
 
     void dumpTokensFn(const std::vector<Token>& tokens, const EzHostIo& io) {

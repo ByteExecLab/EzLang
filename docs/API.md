@@ -264,6 +264,34 @@ Promotes a plain exception to a structured one, returning an existing
 `EzException` untouched. Used by the VM path and available to hosts that want
 the same wrapping in their own boundary code.
 
+### `EzCallFrame` and `EzError::trace`
+
+```cpp
+struct EzCallFrame {
+    std::string word;
+    std::string module;
+    size_t line = 0;
+    size_t column = 0;
+};
+```
+
+A runtime failure records the words that were running, innermost first, so a
+host can show the path that reached the failure instead of one line:
+
+```
+Trace        :
+  1. inner  (trace.ez:5:10)
+  2. middle (trace.ez:8:11)
+  3. outer  (trace.ez:10:6)
+```
+
+Each entry's `line`/`column` is the caller's position, i.e. where that word
+was called from. A host-initiated call (`pcallWord`) enters the trace with no
+line, because no script token invoked it. Compile phases leave `trace` empty.
+
+The trace is populated by the interpreter. The VM path and failures raised
+inside a host function report a position but no word stack.
+
 ### Error contract
 
 Every failure the engine produces, in every phase, arrives as a structured

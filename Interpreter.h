@@ -248,6 +248,46 @@ public:
      */
     [[nodiscard]] static std::string tokenModule(const Token& token, const std::string& fallbackModule = {});
 
+    /**
+     * One entry of the word call stack: which word is running and where it was
+     * called from. Used to build `EzError::trace`.
+     */
+    struct CallSite {
+        std::string word;
+        std::string module;
+        size_t line = 0;
+        size_t column = 0;
+    };
+
+    /**
+     * Records `word` as running until the returned guard is destroyed.
+     *
+     * The call site is read from the token that invoked the word, so a trace
+     * entry points at the caller's line. Non-copyable and non-movable: it is a
+     * scope guard, always a local.
+     */
+    class CallScope {
+    public:
+        CallScope(Interpreter& interpreter, const std::string& word, const EzSourceLocation& site);
+        ~CallScope();
+        CallScope(const CallScope&) = delete;
+        CallScope& operator=(const CallScope&) = delete;
+        CallScope(CallScope&&) = delete;
+        CallScope& operator=(CallScope&&) = delete;
+    private:
+        Interpreter& m_interpreter;
+    };
+
+    /**
+     * Where the token at `pos` (default: the current one) lives.
+     */
+    [[nodiscard]] EzSourceLocation locationAt(size_t pos) const;
+
+    /**
+     * The word call stack, innermost first, as it goes into an `EzError`.
+     */
+    [[nodiscard]] std::vector<EzCallFrame> callTrace() const;
+
     std::string buildRuntimeErrorContext(size_t line, size_t column) const;
     std::string buildRuntimeErrorContext(const std::string& source, size_t line, size_t column) const;
     /**
@@ -2186,6 +2226,11 @@ private:
 
     // Call stack frames
     std::vector<Frame> m_frames;
+    /**
+     * Words currently running, outermost first. Kept separate from `m_frames`
+     * because a frame is a variable scope, while a trace entry is a call site.
+     */
+    std::vector<CallSite> m_callStack;
 
     std::unordered_map<std::string, NativeWord> m_nativeWords;
     size_t m_instructionBudget = std::numeric_limits<size_t>::max();

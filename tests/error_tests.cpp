@@ -206,6 +206,101 @@ namespace {
     }
 
     // ---------------------------------------------------------------------
+    // The word call trace.
+    // ---------------------------------------------------------------------
+
+    /**
+     * Runs `source` through the protected entry point and returns the error.
+     */
+    EzError requireRuntimeError(const std::string& source, const std::string& moduleName) {
+        EzEngine engine;
+        EzRuntime runtime = engine.createRuntime(engine.compile(source, moduleName));
+        const auto result = runtime.pcallInitialize();
+
+        require(!result.ok, "the program should have failed: " + moduleName);
+        require(result.error.has_value(), "a failed call should carry an EzError");
+        return *result.error;
+    }
+
+    void runtimeErrorsCarryTheWordCallTrace() {
+        const EzError error = requireRuntimeError(R"(
+word inner 0
+    dup
+end
+word middle 0
+    inner
+end
+word outer 0
+    middle
+end
+outer
+)", "trace.ez");
+
+        require(error.trace.size() == 3,
+                "three nested words should leave three trace entries, got " + std::to_string(error.trace.size()));
+
+        // Innermost first: the failing word, then its callers.
+        require(error.trace.at(0).word == "inner", "the innermost frame should be 'inner', got '" + error.trace.at(0).word + "'");
+        require(error.trace.at(1).word == "middle", "the second frame should be 'middle', got '" + error.trace.at(1).word + "'");
+        require(error.trace.at(2).word == "outer", "the outermost frame should be 'outer', got '" + error.trace.at(2).word + "'");
+
+        // A call site points at the caller's line, not the callee's body.
+        require(error.trace.at(0).line == 6,
+                "the call to 'inner' should be recorded at line 6, got " + std::to_string(error.trace.at(0).line));
+        require(error.trace.at(1).line == 9,
+                "the call to 'middle' should be recorded at line 9, got " + std::to_string(error.trace.at(1).line));
+        require(error.trace.at(2).line == 11,
+                "the call to 'outer' should be recorded at line 11, got " + std::to_string(error.trace.at(2).line));
+        require(error.trace.at(2).module == "trace.ez", "trace entries should name their module");
+    }
+
+    void nativeWordFailuresCarryTheTraceToo() {
+        const EzError error = requireRuntimeError(R"(
+word helper 0
+    array-get
+end
+word go 0
+    helper
+end
+go
+)", "native_trace.ez");
+
+        require(error.trace.size() == 2,
+                "two nested words should leave two trace entries, got " + std::to_string(error.trace.size()));
+        require(error.trace.at(0).word == "helper",
+                "a failing native word inside a user word should show that word, got '" + error.trace.at(0).word + "'");
+        require(error.trace.at(1).word == "go", "the caller should follow, got '" + error.trace.at(1).word + "'");
+    }
+
+    void aSuccessfulCallLeavesNoTrace() {
+        EzEngine engine;
+        EzRuntime runtime = engine.createRuntime(engine.compile(R"(
+word ok 0
+    1
+end
+ok
+)", "clean.ez"));
+
+        require(runtime.pcallInitialize().ok, "the program should succeed");
+
+        // A later failure must not inherit the successful call's frames.
+        const auto failed = runtime.pcallWord("no-such-word");
+        require(!failed.ok, "calling an unknown word should fail");
+        require(failed.error->trace.size() == 1,
+                "only the host-initiated call should be on the trace, got " +
+                std::to_string(failed.error->trace.size()));
+        require(failed.error->trace.at(0).word == "no-such-word",
+                "the trace should name the host-initiated word, got '" + failed.error->trace.at(0).word + "'");
+    }
+
+    void compileErrorsHaveNoTrace() {
+        const EzError error = requireCompileError("if 1\nprint\n", "no_trace.ez");
+
+        require(error.phase == EzErrorPhase::Parse, "expected a Parse error");
+        require(error.trace.empty(), "a compile error should not carry a word call trace");
+    }
+
+    // ---------------------------------------------------------------------
     // The throwing entry points use the same structured type.
     // ---------------------------------------------------------------------
 
@@ -258,6 +353,10 @@ int main() {
         {"unknownWordsAreStructuredRuntimeErrors", unknownWordsAreStructuredRuntimeErrors},
         {"hostFunctionFailuresBecomeStructuredErrors", hostFunctionFailuresBecomeStructuredErrors},
         {"limitFailuresAreStructuredRuntimeErrors", limitFailuresAreStructuredRuntimeErrors},
+        {"runtimeErrorsCarryTheWordCallTrace", runtimeErrorsCarryTheWordCallTrace},
+        {"nativeWordFailuresCarryTheTraceToo", nativeWordFailuresCarryTheTraceToo},
+        {"aSuccessfulCallLeavesNoTrace", aSuccessfulCallLeavesNoTrace},
+        {"compileErrorsHaveNoTrace", compileErrorsHaveNoTrace},
         {"throwingEntryPointsThrowEzException", throwingEntryPointsThrowEzException},
         {"vmFailuresAreStructuredErrors", vmFailuresAreStructuredErrors}
     };
