@@ -337,6 +337,58 @@ void VM::run() {
                 advanceIP();
                 break;
             }
+            // ---------------------- Words ----------------------
+            case OpCode::JUMP_FORWARD: {
+                // A definition is skipped when the program reaches it.
+                m_ip += static_cast<std::size_t>(ins.argInt);
+                break;
+            }
+            case OpCode::CALL: {
+                const auto index = static_cast<std::size_t>(ins.argInt);
+                if (index >= m_program.words.size()) {
+                    throw fail("[VM]: Invalid word index for CALL");
+                }
+                const BytecodeWord& word = m_program.words[index];
+
+                // Arity is checked at the call, like the interpreter: the
+                // caller is responsible for leaving the arguments on the stack.
+                if (word.arity > 0 && static_cast<int>(m_stack.size()) < word.arity) {
+                    throw fail("[ERROR]: Word '" + word.name + "' expects " +
+                               std::to_string(word.arity) + " argument(s) on the stack, but only " +
+                               std::to_string(m_stack.size()) + " present");
+                }
+
+                if (m_frames.size() > kMaxCallDepth) {
+                    throw fail("[ERROR]: Maximum call depth exceeded");
+                }
+
+                // A call whose body is empty has nowhere to go: return at once
+                // instead of entering a frame that would fall through the body.
+                if (word.length == 0) {
+                    m_ip += 1;
+                    break;
+                }
+
+                Frame frame;
+                frame.returnIp = m_ip + 1;
+                frame.word = word.name;
+                m_frames.push_back(std::move(frame));
+
+                m_ip = word.entry;
+                break;
+            }
+            case OpCode::RET: {
+                if (m_frames.size() <= 1) {
+                    // A return with no call to return from ends the program,
+                    // which is what a top-level `return` means.
+                    return;
+                }
+
+                const std::size_t returnIp = m_frames.back().returnIp;
+                m_frames.pop_back();
+                m_ip = returnIp;
+                break;
+            }
             // --------------------- PRINT ---------------------
             case OpCode::PRINT: {
                 if (m_stack.empty()) {

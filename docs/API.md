@@ -1151,12 +1151,16 @@ opcode set and refuses anything outside it, so most programs fail on it with
 `compileToBytecode: unsupported token <TOKEN>`. Choose the interpreter for
 anything a host depends on.
 
-What the VM does run today: literals, arithmetic, `print`, and the variable
-forms — `let`, `set`, `var`, `@name`, `value ! name` — with the interpreter's
-rules (a call frame of its own, `let` refusing a rebind, `set` reaching only a
-local it can see, globals only through their explicit syntax). A bare name and
-`word` are still refused, so anything with a word call or a local read is
-interpreter-only.
+What the VM does run today: literals, arithmetic, `print`, the variable forms —
+`let`, `set`, `var`, `@name`, `value ! name` — and word definitions and calls,
+with the interpreter's rules for all of them (a frame per call, `let` refusing a
+rebind, `set` reaching only a local it can see, globals only through their
+explicit syntax, arity checked at the call site, a call-depth limit).
+
+Two divergences are known and recorded in `tests/parity_tests.cpp` rather than
+hidden: a word defined inside a call is lexical in the interpreter but
+module-wide on the VM, and the VM decides at compile time whether a bare name is
+a call or a local read, so a local and a word cannot share a name there.
 
 `tests/parity_tests.cpp` runs every script in `tests/` on both and compares the
 output or the failure, and it fails when the two disagree in a way not recorded

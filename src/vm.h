@@ -56,6 +56,12 @@ private:
      */
     struct Frame {
         std::unordered_map<std::string, StackValue> locals;
+
+        /** Where RET goes back to. Unused by the program's own frame. */
+        std::size_t returnIp = 0;
+
+        /** The word this frame is running, for a failure's message. */
+        std::string word;
     };
 
     /** A name from the constant table, or a failure naming the instruction. */
@@ -75,6 +81,9 @@ private:
 
     std::vector<Frame> m_frames{Frame{}};
     std::unordered_map<std::string, StackValue> m_globals;
+
+    /** How many calls deep the program may go, matching the interpreter. */
+    static constexpr std::size_t kMaxCallDepth = 256;
 };
 
 #endif //EZLANG_VM_H

@@ -29,6 +29,14 @@ enum class TokenType: uint8_t {
     // Control
     IF, ELSE, WHILE, DO, FOR, END, ENDIF, CONTINUE, BREAK, RETURN,
 
+    /**
+     * A synthetic token the bytecode compiler uses in place of the `word`
+     * header when it compiles a body, so the body's token positions line up
+     * with the tokens the VM reports failures against. Never produced by the
+     * tokenizer and never seen by the interpreter.
+     */
+    WORD_BODY_OPEN,
+
     // Maths
     ADD, SUB, MUL, DIV, MOD,
 

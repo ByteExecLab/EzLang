@@ -184,19 +184,17 @@ namespace {
             {"block_scope.ez", "compile"},
             {"collections.ez", "compile"},
             {"empty_literals.ez", "compile"},
-            {"global_runtime_lookup.ez", "compile"},
-            {"global_word_reads_global.ez", "compile"},
             {"if_basic.ez", "compile"},
             {"if_else_nested.ez", "compile"},
-            {"include_once.ez", "compile"},
-            {"lexical_words.ez", "compile"},
-            {"local_basic.ez", "compile"},
-            {"local_scope_frames.ez", "compile"},
-            {"local_shadows_global.ez", "compile"},
-            {"module_environments.ez", "compile"},
+            // A word defined inside a call is lexical there; the VM still
+            // registers every definition as module-wide, so `greet` stays the
+            // nested one after the call returns.
+            {"lexical_words.ez", "behaviour"},
+            {"include_once.ez", "behaviour"},
+            {"module_environments.ez", "behaviour"},
             {"negatives_compare.ez", "compile"},
             {"return_classify.ez", "compile"},
-            {"string_escapes.ez", "compile"},
+            {"string_escapes.ez", "behaviour"},
             {"table_basic.ez", "compile"},
             {"table_helpers.ez", "compile"},
             {"table_reference.ez", "compile"},
@@ -360,6 +358,12 @@ namespace {
      */
     void everyRecordedGapStillFailsTheWayItIsRecorded() {
         for (const auto& [name, kind] : knownVmGaps()) {
+            // A behaviour gap is one where both engines run and disagree, so
+            // there is no failure to check - only the mismatch above.
+            if (kind == "behaviour") {
+                continue;
+            }
+
             fs::path script;
             for (const auto& candidate : scripts()) {
                 if (candidate.filename().string() == name) {

@@ -5,6 +5,7 @@
 #ifndef EZLANG_BYTECODE_H
 #define EZLANG_BYTECODE_H
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "Common.h"
@@ -33,8 +34,19 @@ enum class OpCode {
     JUMP_IF_FALSE,
 
     // Call / return
+    //
+    // CALL carries the word's index in BytecodeProgram::words; RET returns to
+    // the instruction after the CALL. A definition is skipped when the program
+    // reaches it, so a word body runs only when it is called.
     CALL,
     RET,
+
+    // Jump over a word body when the program reaches its definition.
+    JUMP_FORWARD,
+
+    // The `word name arity` header of a definition: declares nothing at run
+    // time, but keeps the arity check and the name in one place.
+    WORD_DEF,
 
     // Locals: `let` binds, `set` rebinds an existing local.
     //
@@ -74,9 +86,25 @@ struct Instruction {
 
 };
 
+/**
+ * One word a program defines.
+ *
+ * The body is a slice of the program's code, so a call is a jump to `entry`
+ * and a return is the instruction after `entry + length`.
+ */
+struct BytecodeWord {
+    std::string name;
+    int arity = 0;
+    std::size_t entry = 0;   // first instruction of the body
+    std::size_t length = 0;  // how many instructions the body spans
+};
+
 struct BytecodeProgram {
     std::vector<Instruction> code;
     std::vector<StackValue>  constants;  // for strings/floats later
+
+    /** Every word the program defines, in definition order. CALL indexes this. */
+    std::vector<BytecodeWord> words;
 
     /**
      * The source tokens the code was compiled from.
@@ -111,6 +139,8 @@ inline const char* toString(OpCode op) {
         case OpCode::JUMP_IF_FALSE: return "JUMP_IF_FALSE";
         case OpCode::CALL:          return "CALL";
         case OpCode::RET:           return "RET";
+        case OpCode::JUMP_FORWARD:  return "JUMP_FORWARD";
+        case OpCode::WORD_DEF:      return "WORD_DEF";
         case OpCode::LOCAL_LET:     return "LOCAL_LET";
         case OpCode::LOCAL_SET:     return "LOCAL_SET";
         case OpCode::LOCAL_GET:     return "LOCAL_GET";
