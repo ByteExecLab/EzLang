@@ -1,6 +1,7 @@
 //
 // Created by marek on 11/24/2025.
 //
+#include "EzError.h"
 #include "vm.h"
 
 #include <iostream>
@@ -24,7 +25,7 @@ void VM::run() {
             case OpCode::PUSH_FLOAT: {
                 const auto idx = ins.argIndex;
                 if (idx < 0 || static_cast<std::size_t>(idx) >= m_program.constants.size()) {
-                    throw std::runtime_error("[VM]: Invalid constant index for PUSH_FLOAT");
+                    throw EzRuntimeFailure("[VM]: Invalid constant index for PUSH_FLOAT");
                 }
 
                 const StackValue& v = m_program.constants[static_cast<std::size_t>(idx)];
@@ -40,7 +41,7 @@ void VM::run() {
             case OpCode::PUSH_STRING: {
                 const auto idx = ins.argIndex;
                 if (idx < 0 || static_cast<std::size_t>(idx) >= m_program.constants.size()) {
-                    throw std::runtime_error("[VM]: Invalid constant index for PUSH_STRING");
+                    throw EzRuntimeFailure("[VM]: Invalid constant index for PUSH_STRING");
                 }
 
                 const StackValue& v = m_program.constants[static_cast<std::size_t>(idx)];
@@ -68,7 +69,7 @@ void VM::run() {
                     }
                 }
                 else {
-                    throw std::runtime_error("[VM]: Mismatched types for 'ADD' operation");
+                    throw EzRuntimeFailure("[VM]: Mismatched types for 'ADD' operation");
                 }
 
                 advanceIP();
@@ -92,7 +93,7 @@ void VM::run() {
                     }
                 }
                 else {
-                    throw std::runtime_error("[VM]: Mismatched types for 'SUB' operation");
+                    throw EzRuntimeFailure("[VM]: Mismatched types for 'SUB' operation");
                 }
 
                 advanceIP();
@@ -117,7 +118,7 @@ void VM::run() {
                     }
                 }
                 else {
-                    throw std::runtime_error("[VM]: Mismatched types for 'MUL' operation");
+                    throw EzRuntimeFailure("[VM]: Mismatched types for 'MUL' operation");
                 }
 
                 advanceIP();
@@ -129,7 +130,7 @@ void VM::run() {
 
                 // Division by 0
                 if (const double denom = Utils::toDouble(r_value); denom == 0.0) {
-                    throw std::runtime_error("[VM]: Division by zero");
+                    throw EzRuntimeFailure("[VM]: Division by zero");
                 }
 
                 if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
@@ -147,7 +148,7 @@ void VM::run() {
                     }
                 }
                 else {
-                    throw std::runtime_error("[VM]: Mismatched types for 'DIV' operation");
+                    throw EzRuntimeFailure("[VM]: Mismatched types for 'DIV' operation");
                 }
 
                 advanceIP();
@@ -160,7 +161,7 @@ void VM::run() {
 
                 // Mod by 0
                 if (const double denom = Utils::toDouble(r_value); denom == 0.0) {
-                    throw std::runtime_error("[VM]: Division by zero");
+                    throw EzRuntimeFailure("[VM]: Division by zero");
                 }
 
                 if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
@@ -172,7 +173,7 @@ void VM::run() {
                     }
                 }
                 else {
-                    throw std::runtime_error("[VM]: Mismatched types for 'MOD' operation");
+                    throw EzRuntimeFailure("[VM]: Mismatched types for 'MOD' operation");
                 }
 
                 advanceIP();
@@ -181,7 +182,7 @@ void VM::run() {
             // --------------------- PRINT ---------------------
             case OpCode::PRINT: {
                 if (m_stack.empty()) {
-                    throw std::runtime_error("[VM]: Stack underflow on PRINT");
+                    throw EzRuntimeFailure("[VM]: Stack underflow on PRINT");
                 }
 
                 const auto v = m_stack.pop();
@@ -193,7 +194,7 @@ void VM::run() {
                 return;
             }
             default: {
-                throw std::runtime_error(
+                throw EzRuntimeFailure(
                     std::string("[VM]: Unimplemented opcode: ") + toString(ins.op)
                 );
             }

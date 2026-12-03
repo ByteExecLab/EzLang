@@ -1,3 +1,4 @@
+#include "EzError.h"
 #include "EzRuntime.h"
 
 #include <utility>
@@ -187,10 +188,10 @@ EzCallResult EzRuntime::pcallWordInModule(const std::string& moduleName,
 
 void EzRuntime::setGlobalEnvironment(EzEnvironmentPtr env) {
     if (m_initialized) {
-        throw std::runtime_error("[EZRUNTIME][ERROR]: Cannot replace the global environment after initialization");
+        throw EzRuntimeFailure("[EZRUNTIME][ERROR]: Cannot replace the global environment after initialization");
     }
     if (!env) {
-        throw std::runtime_error("[EZRUNTIME][ERROR]: Global environment cannot be null");
+        throw EzRuntimeFailure("[EZRUNTIME][ERROR]: Global environment cannot be null");
     }
     if (!env->table) {
         env->table = std::make_shared<EzTable>();

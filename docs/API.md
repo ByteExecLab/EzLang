@@ -231,6 +231,54 @@ public:
 Use `EzException` for throwing paths.
 Use `EzRuntime::pcallWord(...)` for protected host calls that return errors as data instead of throwing.
 
+### `EzRuntimeFailure`
+
+Declared in [EzError.h](/EzError.h).
+
+```cpp
+class EzRuntimeFailure : public std::runtime_error {
+public:
+    explicit EzRuntimeFailure(std::string message);
+    [[nodiscard]] const std::string& message() const;
+};
+```
+
+A runtime failure that has no source position yet. The stack, native-word
+dispatch, table helpers and value helpers sit below the interpreter's token
+cursor, so they cannot name a module or line; they throw this, and the
+interpreter converts it to a full `EzException` at the first boundary that
+does know where it is (`callWord`, `executeBlock`, `execute`).
+
+Hosts never see one: by the time a failure crosses the engine boundary it is
+an `EzException` (throwing paths) or an `EzError` (protected paths).
+
+### `toEzException(...)`
+
+```cpp
+EzException toEzException(const std::exception& error,
+                          const std::string& moduleName,
+                          EzErrorPhase phase = EzErrorPhase::Runtime);
+```
+
+Promotes a plain exception to a structured one, returning an existing
+`EzException` untouched. Used by the VM path and available to hosts that want
+the same wrapping in their own boundary code.
+
+### Error contract
+
+Every failure the engine produces, in every phase, arrives as a structured
+error. Nothing in the engine calls `std::exit`/`abort`, prints an error, or
+throws a bare `std::runtime_error` across its boundary:
+
+| Phase | Raised by | Position |
+| --- | --- | --- |
+| `Load` | `resolveModuleGraph`, a failing `EzImportResolver` | root module |
+| `Tokenize` | `Tokenizer` | module, line, column, snippet |
+| `Parse` | `Interpreter::validateBlocks` | module, line, column of the offending keyword |
+| `Runtime` | the interpreter, the VM, host functions, runtime limits | module, line, column, snippet |
+
+The CLI renders these fields; see `ezcli::run`.
+
 ## Engine API
 
 Declared in [EzEngine.h](/EzEngine.h).

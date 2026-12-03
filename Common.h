@@ -11,6 +11,8 @@
 #include <variant>
 #include <vector>
 
+#include "EzError.h"
+
 struct EzTable;
 struct EzUserData;
 struct EzEnvironment;
@@ -123,7 +125,7 @@ std::shared_ptr<T> getUserData(const StackValue& value, const std::string& expec
             actual = (*userData)->typeName.empty() ? "<unnamed>" : (*userData)->typeName;
         }
 
-        throw std::runtime_error("[INTERPRETER][ERROR]: Expected userdata of type '" + expected +
+        throw EzRuntimeFailure("[INTERPRETER][ERROR]: Expected userdata of type '" + expected +
                                  "', got '" + actual + "'");
     }
 

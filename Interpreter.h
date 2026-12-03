@@ -250,6 +250,14 @@ public:
 
     std::string buildRuntimeErrorContext(size_t line, size_t column) const;
     std::string buildRuntimeErrorContext(const std::string& source, size_t line, size_t column) const;
+    /**
+     * Builds a structured runtime error positioned at the current token.
+     *
+     * This is the single place where a plain failure (from the stack, a native
+     * word or a table helper) becomes an `EzException` carrying module, line,
+     * column and a source snippet. Nothing in the interpreter terminates the
+     * process or prints an error.
+     */
     EzException makeRuntimeException(const std::string& message);
 
     bool hasWord(const std::string& name) const;

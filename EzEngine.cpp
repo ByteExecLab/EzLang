@@ -4,7 +4,6 @@
 
 #include "EzEngine.h"
 
-#include <cstdlib>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -106,9 +105,15 @@ EzCompiledProgram EzEngine::compile(const EzLoadedModule& root) const {
         }
     } catch (const EzException&) {
         throw;
-    } catch (const std::runtime_error& e) {
+    } catch (const std::exception& e) {
+        // resolveModuleGraph failures are load errors; tokenizer failures are
+        // tokenize errors. Either way the host gets a structured EzError with
+        // the root module attached, never a bare std::runtime_error.
+        const auto* structured = dynamic_cast<const EzException*>(&e);
+        const EzErrorPhase phase = structured ? structured->error().phase : EzErrorPhase::Load;
+
         throw EzException(EzError{
-            .phase = EzErrorPhase::Load,
+            .phase = phase,
             .message = e.what(),
             .location = EzSourceLocation{root.moduleName, 0, 0},
             .snippet = {}
@@ -122,32 +127,13 @@ EzCompiledProgram EzEngine::compile(const EzLoadedModule& root) const {
     try {
         Interpreter::validateBlocks(tokens);
     } catch (const EzException&) {
+        // validateBlocks reports the phase, module, line and column itself.
         throw;
-    } catch (const std::runtime_error& e) {
-        // Block errors already carry module/line/column in the message; mirror
-        // them into the structured location so hosts do not have to parse text.
-        EzSourceLocation location{root.moduleName, 0, 0};
-
-        const std::string message = e.what();
-        if (const auto lineAt = message.find(" at line "); lineAt != std::string::npos) {
-            location.line = static_cast<size_t>(std::strtoull(message.c_str() + lineAt + 9, nullptr, 10));
-
-            if (const auto columnAt = message.find(", column ", lineAt); columnAt != std::string::npos) {
-                location.column = static_cast<size_t>(std::strtoull(message.c_str() + columnAt + 9, nullptr, 10));
-            }
-
-            if (const auto moduleAt = message.find(" in module '", lineAt); moduleAt != std::string::npos) {
-                const auto nameBegin = moduleAt + std::string(" in module '").size();
-                if (const auto nameEnd = message.find('\'', nameBegin); nameEnd != std::string::npos) {
-                    location.module = message.substr(nameBegin, nameEnd - nameBegin);
-                }
-            }
-        }
-
+    } catch (const std::exception& e) {
         throw EzException(EzError{
             .phase = EzErrorPhase::Parse,
-            .message = message,
-            .location = std::move(location),
+            .message = e.what(),
+            .location = EzSourceLocation{root.moduleName, 0, 0},
             .snippet = {}
         });
     }
@@ -225,7 +211,16 @@ void EzEngine::runVm(const EzCompiledProgram& program) const {
 }
 
 void EzEngine::runVm(const EzCompiledProgram& program, EzHostIo hostIo) const {
-    auto bytecode = compiler::compileToBytecode(program.tokens);
-    VM vm(std::move(bytecode), std::move(hostIo));
-    vm.run();
+    try {
+        auto bytecode = compiler::compileToBytecode(program.tokens);
+        VM vm(std::move(bytecode), std::move(hostIo));
+        vm.run();
+    } catch (const EzException&) {
+        throw;
+    } catch (const std::exception& e) {
+        // The VM and the bytecode compiler only ever throw std::runtime_error;
+        // promote them so callers of runVm see the same structured contract as
+        // the interpreter path.
+        throw toEzException(e, program.moduleName, EzErrorPhase::Runtime);
+    }
 }

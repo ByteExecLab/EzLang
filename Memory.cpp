@@ -2,6 +2,7 @@
 // Created by marek on 5/16/2025.
 //
 
+#include "EzError.h"
 #include "Memory.h"
 
 #include <iostream>
@@ -15,7 +16,7 @@ void Memory::write(const uint32_t address, const StackValue &value) {
     const std::size_t index = address;
 
     if (index >= m_memory.size()) {
-        throw std::runtime_error("[ERROR]: Memory address out of bounds");
+        throw EzRuntimeFailure("[ERROR]: Memory address out of bounds");
     }
 
     m_memory[index] = value;
@@ -25,7 +26,7 @@ StackValue Memory::read(const uint32_t address) const {
     const std::size_t index = address;
 
     if (index >= m_memory.size()) {
-        throw std::runtime_error("[ERROR]: Memory address out of bounds");
+        throw EzRuntimeFailure("[ERROR]: Memory address out of bounds");
     }
 
     return m_memory[index];

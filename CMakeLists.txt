@@ -86,6 +86,13 @@ if (EZLANG_BUILD_SMOKE_TESTS)
     target_link_libraries(ezlang_host_io_tests PRIVATE ezlang_cli)
 
     add_test(NAME ezlang_host_io_tests COMMAND ezlang_host_io_tests)
+
+    # The error contract: every phase fails as a structured EzError, through
+    # both the throwing and the protected entry points.
+    add_executable(ezlang_error_tests tests/error_tests.cpp)
+    target_link_libraries(ezlang_error_tests PRIVATE ezlang_core)
+
+    add_test(NAME ezlang_error_tests COMMAND ezlang_error_tests)
 endif ()
 
 function(ezlang_apply_platform_linking target_name)
@@ -139,4 +146,8 @@ endif ()
 
 if (TARGET ezlang_host_io_tests)
     ezlang_apply_platform_linking(ezlang_host_io_tests)
+endif ()
+
+if (TARGET ezlang_error_tests)
+    ezlang_apply_platform_linking(ezlang_error_tests)
 endif ()

@@ -2,6 +2,7 @@
 // Created by marek on 11/24/2025.
 //
 
+#include "EzError.h"
 #include "compiler.h"
 
 #include <stdexcept>
@@ -69,7 +70,7 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens) {
                 break;
             }
             default: {
-                throw std::runtime_error(
+                throw EzRuntimeFailure(
                     "compileToBytecode: unsupported token " + tokenTypeToString(token.type)
                 );
             }

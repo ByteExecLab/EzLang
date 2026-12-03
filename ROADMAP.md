@@ -13,6 +13,8 @@
 - [x] Introduce a single host-facing error type with: phase, message, module, line, column, optional snippet, and word call trace.
 - [x] Make source loading/import resolution host-provided by interface, with the current filesystem include loader retained only for the CLI.
 
+- [x] Structured error returns instead of exit paths. Nothing in the engine calls `std::exit`/`abort` or prints an error. Failures below the token cursor (stack, native words, table helpers) throw `EzRuntimeFailure`; the interpreter turns it into an `EzException` with module/line/column/snippet at its first boundary, and `validateBlocks` throws a positioned `Parse` error directly instead of the engine scraping the message. The VM and the bytecode compiler are wrapped too, so `runVm` has the same contract as the interpreter path. `tests/error_tests.cpp` pins every phase through both the throwing and protected entry points.
+
 Open in M1:
 - The `EzError` "word call trace" field is not populated yet.
 - `Interpreter::printRuntimeErrorContext` still writes to `std::cerr` directly; it is not part of the script output path, but a host that wants its errors elsewhere has to re-render `EzError` itself.

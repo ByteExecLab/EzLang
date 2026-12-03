@@ -614,15 +614,16 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
 
     // Tokens keep the module they came from, so block errors can name the file
     // that actually contains the mismatched keyword.
+    // A block-structure problem is a parse error with a real position: report
+    // it as a structured EzError so hosts never have to parse the message to
+    // learn which module and line failed.
     auto errorAt = [](const std::string& msg, const Token& tok) {
-        std::string where = " at line " + std::to_string(tok.line) +
-                            ", column " + std::to_string(tok.column);
-
-        if (!tok.module.empty()) {
-            where += " in module '" + tok.module + "'";
-        }
-
-        throw std::runtime_error(msg + where);
+        throw EzException(EzError{
+            .phase = EzErrorPhase::Parse,
+            .message = msg,
+            .location = EzSourceLocation{tok.module.empty() ? "<unknown>" : tok.module, tok.line, tok.column},
+            .snippet = {}
+        });
     };
 
     for (const auto & tok : tokens) {
@@ -707,16 +708,18 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
             case BlockKind::Word:  kindStr = "word";  break;
         }
 
-        std::string unclosedMessage =
-            "[ERROR]: Unclosed " + kindStr +
-            " starting at line " + std::to_string(unclosed.startToken.line) +
-            ", column " + std::to_string(unclosed.startToken.column);
+        const Token& start = unclosed.startToken;
 
-        if (!unclosed.startToken.module.empty()) {
-            unclosedMessage += " in module '" + unclosed.startToken.module + "'";
-        }
-
-        throw std::runtime_error(unclosedMessage);
+        throw EzException(EzError{
+            .phase = EzErrorPhase::Parse,
+            .message = "[ERROR]: Unclosed " + kindStr + " block",
+            .location = EzSourceLocation{
+                start.module.empty() ? "<unknown>" : start.module,
+                start.line,
+                start.column
+            },
+            .snippet = {}
+        });
     }
 }
 
@@ -1653,7 +1656,9 @@ std::vector<StackValue> Interpreter::callWordImpl(const std::string& name, const
         }
         restoreMarks();
         throw;
-    } catch (const std::runtime_error& e) {
+    } catch (const std::exception& e) {
+        // A plain failure from below (stack, native word, table helper) becomes
+        // a structured runtime error positioned at the current token.
         while (m_stack.size() > stackBase) {
             m_stack.pop();
         }
@@ -1935,7 +1940,7 @@ ControlSignal Interpreter::executeBlock(const std::vector<Token> &block) {
         m_pos = oldPos;
         m_controlSignal = oldControlSignal;
         throw;
-    } catch (const std::runtime_error& e) {
+    } catch (const std::exception& e) {
         const auto wrapped = makeRuntimeException(e.what());
         m_tokens = oldTokens;
         m_pos = oldPos;
@@ -2598,7 +2603,7 @@ void Interpreter::execute() {
         catch (const EzException&) {
             throw;
         }
-        catch (const std::runtime_error& e) {
+        catch (const std::exception& e) {
             throw makeRuntimeException(e.what());
         }
     }

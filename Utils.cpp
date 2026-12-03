@@ -21,7 +21,7 @@ double Utils::toDouble(const StackValue& value) {
         return std::get<bool>(value) ? 1.0 : 0.0;
     }
 
-    throw std::runtime_error("[ERROR]: Expected numeric value, got non-numeric type");
+    throw EzRuntimeFailure("[ERROR]: Expected numeric value, got non-numeric type");
 }
 
 std::string Utils::toDisplayString(const StackValue& value, const bool quoteStrings) {

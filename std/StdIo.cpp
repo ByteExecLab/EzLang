@@ -2,6 +2,7 @@
 // Created by marek on 12/3/2025.
 //
 
+#include "../EzError.h"
 #include "StdIo.h"
 #include "../Interpreter.h"
 #include "../Utils.h"
@@ -105,7 +106,7 @@ void registerStdIo(Interpreter &interpreter) {
         [](Interpreter& I) -> ControlSignal {
             auto& st = I.stack();
             if (st.empty()) {
-                throw std::runtime_error("[ERROR]: sys-write requires 1 argument");
+                throw EzRuntimeFailure("[ERROR]: sys-write requires 1 argument");
             }
             StackValue v = st.pop();
             const std::string out = Utils::toDisplayString(v, false);
@@ -118,7 +119,7 @@ void registerStdIo(Interpreter &interpreter) {
         [](Interpreter& I) -> ControlSignal {
             auto& st = I.stack();
             if (st.empty()) {
-                throw std::runtime_error("[ERROR]: sys-write-line requires 1 argument");
+                throw EzRuntimeFailure("[ERROR]: sys-write-line requires 1 argument");
             }
             StackValue v = st.pop();
             const std::string out = Utils::toDisplayString(v, false);

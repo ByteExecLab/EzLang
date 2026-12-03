@@ -3,6 +3,7 @@
 //
 
 #include "Stack.h"
+#include "EzError.h"
 
 #include <iosfwd>
 #include <iostream>
@@ -21,7 +22,7 @@ size_t Stack::maxDepth() const {
 
 void Stack::ensureCapacity(const size_t additional) const {
     if (m_stack.size() > m_maxDepth || additional > m_maxDepth - m_stack.size()) {
-        throw std::runtime_error(
+        throw EzRuntimeFailure(
             "[ERROR]: Stack depth limit exceeded (max " +
             std::to_string(m_maxDepth) + ")"
         );
@@ -45,7 +46,7 @@ void Stack::push(const StackValue& value) {
  */
 void Stack::dup() {
     if (m_stack.empty()) {
-        throw std::runtime_error("[Stack::dup]: Stack must have at least one element to dup");
+        throw EzRuntimeFailure("[Stack::dup]: Stack must have at least one element to dup");
     }
 
     ensureCapacity(1);
@@ -81,7 +82,7 @@ std::vector<StackValue> Stack::getContents() const {
  */
 void Stack::over() {
     if (m_stack.size() < 2) {
-        throw std::runtime_error("[Stack::over]: Stack must have at least 2 elements to over");
+        throw EzRuntimeFailure("[Stack::over]: Stack must have at least 2 elements to over");
     }
 
     ensureCapacity(1);
@@ -102,7 +103,7 @@ void Stack::over() {
  */
 void Stack::tuck() {
     if (m_stack.size() < 2) {
-        throw std::runtime_error("[Stack::tuck]: Stack must have at least 2 elements to tuck");
+        throw EzRuntimeFailure("[Stack::tuck]: Stack must have at least 2 elements to tuck");
     }
 
     ensureCapacity(1);
@@ -123,7 +124,7 @@ void Stack::tuck() {
  */
 StackValue Stack::pop() {
     if (m_stack.empty()) {
-        throw std::runtime_error("[Stack::pop]: Stack must have at least one element to pop");
+        throw EzRuntimeFailure("[Stack::pop]: Stack must have at least one element to pop");
     }
 
     auto value = m_stack.top();
@@ -139,7 +140,7 @@ StackValue Stack::pop() {
  */
 StackValue Stack::peek() const {
     if (m_stack.empty()) {
-        throw std::runtime_error("[Stack::peek]: Stack must have at least one element to peek");
+        throw EzRuntimeFailure("[Stack::peek]: Stack must have at least one element to peek");
     }
 
     return m_stack.top();
@@ -155,7 +156,7 @@ StackValue Stack::peek() const {
  */
 void Stack::swap() {
     if (m_stack.size() < 2) {
-        throw std::runtime_error("[Stack::swap]: Stack must have at least 2 elements to swap");
+        throw EzRuntimeFailure("[Stack::swap]: Stack must have at least 2 elements to swap");
     }
 
     const auto value1 = m_stack.top();
@@ -177,7 +178,7 @@ void Stack::swap() {
  */
 void Stack::drop() {
     if (m_stack.empty()) {
-        throw std::runtime_error("[Stack::drop]: Stack must have at least one element to drop");
+        throw EzRuntimeFailure("[Stack::drop]: Stack must have at least one element to drop");
     }
 
     m_stack.pop();
