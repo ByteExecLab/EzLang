@@ -21,6 +21,7 @@ struct EzModuleImport {
     size_t line = 0;
     size_t moduleIndex = 0;
     std::string importPath;
+    bool importAll = false;
     std::vector<std::string> importedNames;
 };
 
@@ -28,6 +29,7 @@ struct EzModuleLink {
     std::string fromModule;
     std::string importPath;
     std::string toModule;
+    bool importAll = false;
     std::vector<std::string> importedNames;
 };
 

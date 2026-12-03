@@ -72,13 +72,15 @@ end
 
         const auto program = engine.compile(R"(
 import { increment, reads } from "counter.ez"
-import { audit-reads } from "audit.ez"
 
 word run-counter 0
     2 increment
     3 increment
     reads
 end
+
+; A trailing include must not leave the host call context in audit.ez.
+import { audit-reads } from "audit.ez"
 )", "app.ez");
 
         // The example intentionally uses one name in two modules. Host-side

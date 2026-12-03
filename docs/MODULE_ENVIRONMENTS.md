@@ -1,22 +1,29 @@
 # Module environments: implementation notes
 
-This design is being implemented against the current interpreter runtime.
+This design is implemented in the interpreter runtime. The VM still needs parity work.
 
 ## Current architecture
 
-- `EzEnvironment` already supports `parent` chaining for value bindings.
+- `EzEnvironment` supports `parent` chaining for value bindings.
 - The runtime owns one root global environment.
-- `EzEngine::compile` already resolves modules once and tags every token with its source module.
-- Before this change, word definitions were stored in one interpreter-wide dictionary and globals were read from that single root environment.
+- `EzEngine::compile` resolves modules once and tags every token with its source module.
+- `Interpreter` stores one `EzModuleRuntime` record per resolved module: name, source, environment, words, exports, and import links.
+- `Interpreter::ModuleScope` makes module and environment switches exception-safe and restores the previous context on scope exit.
+- The root module is the explicit default host call context. It is restored after initialization and at every host call boundary.
 
-## Implementation direction
+## Lookup rules
 
-1. Give each resolved module an `EzEnvironment` whose parent is the shared host/root environment.
-2. Store the defining module with every user word. Calls execute in that module's environment rather than the caller's.
-3. Retain include edges as module imports. Visibility begins with existing include-once behavior (visible to the including module and its dependents).
-4. Restrict imported names with `import { name, ... } from "module"` directives. Ordinary includes remain compatible; explicit imports expose only the listed words and globals.
-5. Keep native words host-global and available to every module.
-6. Keep host APIs operating on the root environment, with module-environment inspection available for diagnostics and controlled integration.
+1. Frame-local bindings from `let`
+2. The current module's own words and globals
+3. The shared host environment through `EzEnvironment::parent`
+4. Direct imports in deterministic form:
+   - plain include: all exported names
+   - selective import: only listed exported names
+   - named imports do not re-export through further named imports
+   - plain includes may expose names imported by the included module
+5. Two different imported modules exposing the same name is a runtime ambiguity error
+
+Multiple import directives for the same module pair are additive. A later plain include is not restricted by an earlier selective import.
 
 ## Required regressions
 
@@ -24,8 +31,11 @@ This design is being implemented against the current interpreter runtime.
 - Globals declared by one module are not visible to unrelated modules.
 - A module's own words and globals remain available inside its words, including when called by another module.
 - Selected imports expose listed bindings while unlisted bindings fail normal name lookup.
+- A trailing include does not change the root module used by later host calls.
+- Duplicate import directives do not collapse into a restrictive filter.
+- Ambiguous imported words and globals produce structured runtime errors.
 - Existing diamond include, duplicate side-effect, diagnostics, runtime isolation, and shared-host-environment tests remain green.
 
 ## Status
 
-Implemented in the interpreter with explicit one-line `export { ... }` and `import { ... } from "..."` directives. Host APIs include `moduleEnvironment(...)` and module-qualified word calls. Existing smoke tests and the file-based module/diamond tests pass. The VM does not yet implement module-environment parity.
+Implemented in the interpreter with explicit one-line `export { ... }` and `import { ... } from "..."` directives. Host APIs include `moduleEnvironment(...)`, `moduleNames()`, `rootModuleName()`, and module-qualified word calls. The VM does not yet implement module-environment parity.

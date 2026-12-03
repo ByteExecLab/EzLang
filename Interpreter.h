@@ -128,6 +128,16 @@ struct NativeWord {
     std::function<ControlSignal(Interpreter&)> fn;
 };
 
+struct EzModuleRuntime {
+    std::string name;
+    std::string source;
+    EzEnvironmentPtr environment;
+    std::unordered_map<std::string, WordDef> words;
+    std::unordered_set<std::string> exports;
+    bool hasExportList = false;
+    std::vector<EzModuleLink> imports;
+};
+
 using EzHostFunction = std::function<std::vector<StackValue>(const std::vector<StackValue>&)>;
 
 struct Frame {
@@ -242,6 +252,9 @@ public:
     [[nodiscard]] EzEnvironmentPtr globalEnvironment() const;
     [[nodiscard]] EzEnvironmentPtr moduleEnvironment(const std::string& moduleName) const;
     [[nodiscard]] std::unordered_map<std::string, EzEnvironmentPtr> moduleEnvironments() const;
+    [[nodiscard]] std::vector<std::string> moduleNames() const;
+    [[nodiscard]] const std::string& rootModuleName() const;
+    void resetModuleContext();
     [[nodiscard]] bool hasWordInModule(const std::string& moduleName, const std::string& name) const;
     std::vector<StackValue> callWordInModule(const std::string& moduleName, const std::string& name,
                                              const std::vector<StackValue>& args = {});
@@ -329,17 +342,32 @@ private:
      *   and WHILE/DO/END.
      */
     ControlSignal executeBlock(const std::vector<Token>& block);
+    class ModuleScope {
+    public:
+        ModuleScope(Interpreter& interpreter, const std::string& moduleName);
+        ~ModuleScope();
+
+    private:
+        Interpreter& m_interpreter;
+        std::string m_previousModule;
+        EzEnvironmentPtr m_previousEnv;
+    };
+
     [[nodiscard]] const std::string& currentModuleName() const;
+    [[nodiscard]] std::shared_ptr<EzModuleRuntime> moduleRuntime(const std::string& moduleName) const;
+    [[nodiscard]] std::shared_ptr<EzModuleRuntime> currentModuleRuntime() const;
     [[nodiscard]] EzEnvironmentPtr currentModuleEnvironment() const;
     [[nodiscard]] const WordDef* findVisibleWord(const std::string& moduleName, const std::string& name) const;
     void findVisibleWords(const std::string& moduleName, const std::string& name,
                           std::unordered_set<std::string>& visited,
                           std::vector<const WordDef*>& results) const;
+    [[nodiscard]] bool isNameExported(const EzModuleRuntime& module, const std::string& name) const;
+    [[nodiscard]] bool isImportAllowed(const EzModuleLink& link, const std::string& name) const;
     [[nodiscard]] bool isBindingVisible(const std::string& fromModule, const std::string& toModule, const std::string& name) const;
     [[nodiscard]] EzEnvironmentPtr findVisibleEnvironment(const std::string& moduleName, const std::string& name) const;
-    void findVisibleEnvironments(const std::string& moduleName, const std::string& name,
-                                 std::unordered_set<std::string>& visited,
-                                 std::vector<EzEnvironmentPtr>& results) const;
+    void findVisibleModuleEnvironments(const std::string& moduleName, const std::string& name,
+                                       std::unordered_set<std::string>& visited,
+                                       std::vector<EzEnvironmentPtr>& results) const;
     [[nodiscard]] StackValue getVisibleGlobal(const std::string& name) const;
 
     /**
@@ -472,6 +500,7 @@ private:
      */
     void pushFrame();
 
+    std::vector<StackValue> callWordImpl(const std::string& name, const std::vector<StackValue>& args);
     ControlSignal invokeUserWord(const std::string& name, const WordDef& def);
     ControlSignal invokeNativeWord(const std::string& name, NativeWord& def);
 
@@ -2035,32 +2064,8 @@ private:
     std::vector<Token> m_tokens;
 
 
-    /**
-     * @var m_words
-     * @brief Stores the dictionary of words and their definitions for the interpreter.
-     *
-     * The `m_words` variable is a mapping structure that associates string keys
-     * (representing word tokens) with their respective definitions of type `WordDef`.
-     * It serves as the core repository for managing the words and their corresponding
-     * behaviors or meanings within the interpreter.
-     *
-     * This dictionary is used during interpretation to retrieve and execute the
-     * functionality or behavior associated with a particular word token.
-     *
-     * ### Key Characteristics
-     * - The key represents the name of a word as a `std::string`.
-     * - The value, of type `WordDef`, contains the definition and implementation details.
-     * - Efficient lookup provided by the `std::unordered_map` ensures quick access to word definitions, even in large collections.
-     *
-     * ### Usage
-     * The variable is central to interpreting and executing user input or
-     * pre-defined scripts. Words that are not found in this map may result in errors
-     * indicating invalid or unrecognized tokens.
-     *
-     * ### Related Components
-     * @see WordDef
-     */
-    std::unordered_map<std::string, WordDef> m_words;
+    // Word definitions are stored per module; see EzModuleRuntime::words.
+
 
     /**
      * Represents the current position or index within a sequence of elements.
@@ -2146,14 +2151,12 @@ private:
     std::vector<size_t> m_structMarks;
 
     std::string m_moduleName;
+    std::string m_rootModuleName;
     std::unordered_map<std::string, std::string> m_moduleSources;
     EzEnvironmentPtr m_globalEnv;
     EzEnvironmentPtr m_hostEnv;
-    std::unordered_map<std::string, EzEnvironmentPtr> m_moduleEnvironments;
+    std::unordered_map<std::string, std::shared_ptr<EzModuleRuntime>> m_modules;
     std::string m_currentModuleName;
-    std::unordered_map<std::string, std::vector<EzModuleLink>> m_moduleImports;
-    std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_set<std::string>>> m_importedNames;
-    std::unordered_map<std::string, std::unordered_set<std::string>> m_moduleExports;
 
     // Call stack frames
     std::vector<Frame> m_frames;

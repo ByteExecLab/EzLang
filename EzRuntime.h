@@ -88,6 +88,8 @@ public:
     void setGlobal(const std::string& name, const StackValue& value, bool isConst = false);
     [[nodiscard]] EzEnvironmentPtr globalEnvironment() const;
     [[nodiscard]] EzEnvironmentPtr moduleEnvironment(const std::string& moduleName) const;
+    [[nodiscard]] std::vector<std::string> moduleNames() const;
+    [[nodiscard]] std::string rootModuleName() const;
     [[nodiscard]] bool hasWordInModule(const std::string& moduleName, const std::string& name) const;
     std::vector<StackValue> callWordInModule(const std::string& moduleName, const std::string& name,
                                              const std::vector<StackValue>& args = {});

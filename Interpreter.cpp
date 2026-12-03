@@ -74,8 +74,9 @@ Interpreter::Interpreter(std::vector<Token> tokens,
       m_stack(std::move(stack)),
       m_tokens(std::move(tokens)),
       m_moduleName(std::move(moduleName)),
-      m_globalEnv(std::move(globalEnv)),
-      m_currentModuleName(m_moduleName) {
+      m_globalEnv(std::move(globalEnv)) {
+
+    m_rootModuleName = m_moduleName;
 
     for (const auto& module : modules) {
         if (!module.moduleName.empty()) {
@@ -92,38 +93,84 @@ Interpreter::Interpreter(std::vector<Token> tokens,
     if (!m_globalEnv->table) {
         m_globalEnv->table = std::make_shared<EzTable>();
     }
-
     m_hostEnv = m_globalEnv;
-    for (const auto& module : modules) {
-        if (!module.moduleName.empty()) {
-            auto env = std::make_shared<EzEnvironment>();
-            env->parent = m_hostEnv;
-            m_moduleEnvironments.emplace(module.moduleName, std::move(env));
+
+    const auto ensureModule = [this](const std::string& name, const std::string& sourceText) {
+        if (name.empty()) {
+            return std::shared_ptr<EzModuleRuntime>{};
         }
+
+        if (const auto existing = m_modules.find(name); existing != m_modules.end()) {
+            return existing->second;
+        }
+
+        auto state = std::make_shared<EzModuleRuntime>();
+        state->name = name;
+        state->source = sourceText;
+        state->environment = std::make_shared<EzEnvironment>();
+        state->environment->parent = m_hostEnv;
+        m_modules.emplace(name, state);
+        return state;
+    };
+
+    for (const auto& module : modules) {
+        ensureModule(module.moduleName, module.source);
     }
-    if (!m_moduleEnvironments.contains(m_moduleName)) {
-        auto env = std::make_shared<EzEnvironment>();
-        env->parent = m_hostEnv;
-        m_moduleEnvironments.emplace(m_moduleName, std::move(env));
-    }
-    m_globalEnv = m_moduleEnvironments.at(m_currentModuleName);
+    ensureModule(m_moduleName, m_source);
 
     for (const auto& link : visibility.imports) {
-        m_moduleImports[link.fromModule].push_back(link);
-        for (const auto& name : link.importedNames) {
-            m_importedNames[link.fromModule][link.toModule].insert(name);
+        const auto from = ensureModule(link.fromModule, {});
+        const auto to = ensureModule(link.toModule, {});
+        if (from && to) {
+            from->imports.push_back(link);
         }
     }
+
+    // Legacy visibility records only carried selected names. Fold them into
+    // the link list so lookup has a single source of truth.
+    for (const auto& fromEntry : visibility.importedNames) {
+        const auto from = ensureModule(fromEntry.first, {});
+        if (!from) {
+            continue;
+        }
+
+        for (const auto& toEntry : fromEntry.second) {
+            ensureModule(toEntry.first, {});
+
+            auto link = std::find_if(from->imports.begin(), from->imports.end(),
+                                     [&](const EzModuleLink& existing) {
+                                         return existing.toModule == toEntry.first;
+                                     });
+            if (link == from->imports.end()) {
+                from->imports.push_back(EzModuleLink{
+                    .fromModule = fromEntry.first,
+                    .importPath = toEntry.first,
+                    .toModule = toEntry.first,
+                    .importAll = false,
+                    .importedNames = {toEntry.second.begin(), toEntry.second.end()}
+                });
+                continue;
+            }
+
+            // A plain link already exposes every exported name. Only a
+            // selective link needs the legacy selected-name list merged in.
+            if (!link->importAll) {
+                link->importedNames.insert(link->importedNames.end(),
+                                           toEntry.second.begin(), toEntry.second.end());
+            }
+        }
+    }
+
     for (const auto& moduleExport : visibility.exports) {
-        m_moduleExports[moduleExport.moduleName].insert(moduleExport.names.begin(), moduleExport.names.end());
-    }
-    for (auto& visibilityEntry : visibility.importedNames) {
-        const auto& fromModule = visibilityEntry.first;
-        for (auto& importEntry : visibilityEntry.second) {
-            const auto& toModule = importEntry.first;
-            m_importedNames[fromModule][toModule] = std::move(importEntry.second);
+        const auto target = ensureModule(moduleExport.moduleName, {});
+        if (!target) {
+            continue;
         }
+        target->hasExportList = true;
+        target->exports.insert(moduleExport.names.begin(), moduleExport.names.end());
     }
+
+    resetModuleContext();
 
     // Global frame
     m_frames.emplace_back();
@@ -1194,6 +1241,30 @@ void Interpreter::executeDefineVar() {
     defineVariable(false);
 }
 
+Interpreter::ModuleScope::ModuleScope(Interpreter& interpreter, const std::string& moduleName)
+    : m_interpreter(interpreter),
+      m_previousModule(interpreter.m_currentModuleName),
+      m_previousEnv(interpreter.m_globalEnv) {
+    if (const auto module = interpreter.m_modules.find(moduleName); module != interpreter.m_modules.end()) {
+        m_interpreter.m_currentModuleName = module->second->name;
+        m_interpreter.m_globalEnv = module->second->environment;
+        return;
+    }
+
+    m_interpreter.m_currentModuleName = interpreter.m_rootModuleName;
+    if (const auto root = interpreter.m_modules.find(interpreter.m_rootModuleName);
+        root != interpreter.m_modules.end()) {
+        m_interpreter.m_globalEnv = root->second->environment;
+    } else {
+        m_interpreter.m_globalEnv = interpreter.m_hostEnv;
+    }
+}
+
+Interpreter::ModuleScope::~ModuleScope() {
+    m_interpreter.m_currentModuleName = m_previousModule;
+    m_interpreter.m_globalEnv = m_previousEnv;
+}
+
 void Interpreter::registerNativeWord(const std::string &name, const int arity, std::function<ControlSignal(Interpreter &)> fn) {
     m_nativeWords[name] = NativeWord{arity, std::move(fn)};
 }
@@ -1310,7 +1381,12 @@ void Interpreter::executeWordDefinition() {
     def.arity = arity;
     def.moduleName = currentModuleName();
 
-    m_words[currentModuleName() + "\n" + name] = std::move(def);
+    if (const auto module = currentModuleRuntime()) {
+        module->words[name] = std::move(def);
+        return;
+    }
+
+    throw std::runtime_error("[INTERPRETER][ERROR]: Word '" + name + "' has no module environment");
 }
 
 void Interpreter::executeIdentifier() {
@@ -1458,46 +1534,59 @@ void Interpreter::executeStructStart() {
 }
 
 bool Interpreter::hasWord(const std::string &name) const {
-    return findVisibleWord(m_moduleName, name) != nullptr || m_nativeWords.contains(name);
+    if (m_nativeWords.contains(name)) {
+        return true;
+    }
+
+    const auto& moduleName = m_rootModuleName.empty() ? m_moduleName : m_rootModuleName;
+    return findVisibleWord(moduleName, name) != nullptr;
 }
 
 bool Interpreter::hasWordInModule(const std::string& moduleName, const std::string& name) const {
-    return m_words.contains(moduleName + "\n" + name) || m_nativeWords.contains(name);
+    if (m_nativeWords.contains(name)) {
+        return true;
+    }
+
+    const auto module = moduleRuntime(moduleName);
+    return module && module->words.contains(name);
 }
 
 std::vector<StackValue> Interpreter::callWordFrom(const std::string& moduleName,
                                                   const std::string& name,
                                                   const std::vector<StackValue>& args) {
-    const auto previousModule = m_currentModuleName;
-    const auto previousEnv = m_globalEnv;
-    const auto module = m_moduleEnvironments.find(moduleName);
-    if (module == m_moduleEnvironments.end()) {
+    ModuleScope scope(*this, moduleName);
+    if (moduleRuntime(moduleName) == nullptr) {
         throw std::runtime_error("[ERROR]: Unknown module '" + moduleName + "'");
     }
-    m_currentModuleName = moduleName;
-    m_globalEnv = module->second;
-    try {
-        auto result = callWord(name, args);
-        m_currentModuleName = previousModule;
-        m_globalEnv = previousEnv;
-        return result;
-    } catch (...) {
-        m_currentModuleName = previousModule;
-        m_globalEnv = previousEnv;
-        throw;
+
+    if (!m_nativeWords.contains(name) && !findVisibleWord(moduleName, name)) {
+        throw std::runtime_error("[ERROR]: Unknown word '" + name + "'");
     }
+
+    return callWordImpl(name, args);
 }
 
 std::vector<StackValue> Interpreter::callWordInModule(const std::string& moduleName,
                                                       const std::string& name,
                                                       const std::vector<StackValue>& args) {
-    if (!m_words.contains(moduleName + "\n" + name)) {
-        throw std::runtime_error("[ERROR]: Unknown word '" + name + "' in module '" + moduleName + "'");
+    ModuleScope scope(*this, moduleName);
+    if (moduleRuntime(moduleName) == nullptr) {
+        throw std::runtime_error("[ERROR]: Unknown module '" + moduleName + "'");
     }
-    return callWordFrom(moduleName, name, args);
+    if (!m_nativeWords.contains(name)) {
+        const auto module = moduleRuntime(moduleName);
+        if (!module || !module->words.contains(name)) {
+            throw std::runtime_error("[ERROR]: Unknown word '" + name + "' in module '" + moduleName + "'");
+        }
+    }
+    return callWordImpl(name, args);
 }
 
 std::vector<StackValue> Interpreter::callWord(const std::string &name, const std::vector<StackValue> &args) {
+    return callWordFrom(m_rootModuleName.empty() ? m_moduleName : m_rootModuleName, name, args);
+}
+
+std::vector<StackValue> Interpreter::callWordImpl(const std::string& name, const std::vector<StackValue>& args) {
     const size_t stackBase = m_stack.size();
     const size_t arrayMarkDepth = m_arrayMarks.size();
     const size_t structMarkDepth = m_structMarks.size();
@@ -1970,57 +2059,52 @@ std::pair<std::vector<Token>, std::vector<Token>> Interpreter::collectIfElseEndi
 }
 
 ControlSignal Interpreter::invokeUserWord(const std::string& name, const WordDef& def) {
-    const auto moduleIt = m_moduleEnvironments.find(def.moduleName.empty() ? currentModuleName() : def.moduleName);
-    if (moduleIt == m_moduleEnvironments.end()) {
+    const auto moduleName = def.moduleName.empty() ? currentModuleName() : def.moduleName;
+    const auto module = moduleRuntime(moduleName);
+    if (!module) {
         throw std::runtime_error("[ERROR]: Word '" + name + "' has no module environment");
     }
 
-    const auto previousModule = m_currentModuleName;
-    const auto previousEnv = m_globalEnv;
     const auto previousErrorPos = m_errorPos;
     m_errorPos = static_cast<size_t>(-1);
-    m_currentModuleName = moduleIt->first;
-    m_globalEnv = moduleIt->second;
 
-    const auto restoreModule = [&]() {
-        m_currentModuleName = previousModule;
-        m_globalEnv = previousEnv;
-        m_errorPos = previousErrorPos;
-    };
+    {
+        ModuleScope scope(*this, moduleName);
 
-    if (def.arity > 0 && static_cast<int>(m_stack.size()) < def.arity) {
-        restoreModule();
-        throw std::runtime_error(
-            "[ERROR]: Word '" + name + "' expects " +
-            std::to_string(def.arity) + " argument(s) on the stack, but only " +
-            std::to_string(m_stack.size()) + " present"
-        );
-    }
-
-    if (m_callDepth >= m_maxCallDepth) {
-        restoreModule();
-        throw makeRuntimeException("[ERROR]: Maximum call depth exceeded");
-    }
-
-    pushFrame();
-    ++m_callDepth;
-
-    try {
-        const ControlSignal sig = executeBlock(def.body);
-        --m_callDepth;
-        popFrame();
-        restoreModule();
-
-        if (sig == ControlSignal::Return) {
-            return ControlSignal::None;
+        if (def.arity > 0 && static_cast<int>(m_stack.size()) < def.arity) {
+            m_errorPos = previousErrorPos;
+            throw std::runtime_error(
+                "[ERROR]: Word '" + name + "' expects " +
+                std::to_string(def.arity) + " argument(s) on the stack, but only " +
+                std::to_string(m_stack.size()) + " present"
+            );
         }
 
-        return sig;
-    } catch (...) {
-        --m_callDepth;
-        popFrame();
-        restoreModule();
-        throw;
+        if (m_callDepth >= m_maxCallDepth) {
+            m_errorPos = previousErrorPos;
+            throw makeRuntimeException("[ERROR]: Maximum call depth exceeded");
+        }
+
+        pushFrame();
+        ++m_callDepth;
+
+        try {
+            const ControlSignal sig = executeBlock(def.body);
+            --m_callDepth;
+            popFrame();
+            m_errorPos = previousErrorPos;
+
+            if (sig == ControlSignal::Return) {
+                return ControlSignal::None;
+            }
+
+            return sig;
+        } catch (...) {
+            --m_callDepth;
+            popFrame();
+            m_errorPos = previousErrorPos;
+            throw;
+        }
     }
 }
 
@@ -2115,10 +2199,7 @@ ControlSignal Interpreter::executeSingleToken() {
     const auto type = tok.type;
 
     const std::string tokenModuleName = tokenModule(tok, m_moduleName);
-    if (const auto module = m_moduleEnvironments.find(tokenModuleName); module != m_moduleEnvironments.end()) {
-        m_currentModuleName = tokenModuleName;
-        m_globalEnv = module->second;
-    }
+    ModuleScope moduleScope(*this, tokenModuleName);
 
     switch (tok.type) {
         case TokenType::INT_LITERAL:
@@ -2189,17 +2270,27 @@ ControlSignal Interpreter::executeSingleToken() {
 }
 
 bool Interpreter::hasGlobal(const std::string &name) const {
-    return static_cast<bool>(findEnvironmentBinding(m_hostEnv ? m_hostEnv : m_globalEnv, name));
+    const auto& rootName = m_rootModuleName.empty() ? m_moduleName : m_rootModuleName;
+    return findVisibleEnvironment(rootName, name) != nullptr;
 }
 
 StackValue Interpreter::getGlobal(const std::string &name) const {
-    return getVisibleGlobal(name);
+    const auto& rootName = m_rootModuleName.empty() ? m_moduleName : m_rootModuleName;
+    if (const auto env = findVisibleEnvironment(rootName, name)) {
+        return *env->table->entries.at(EzTableKey{name});
+    }
+
+    throw std::runtime_error("[INTERPRETER][ERROR]: Undefined variable '" + name + "'");
 }
 
 void Interpreter::setGlobal(const std::string &name, const StackValue &value, bool isConst) {
     auto env = m_hostEnv ? m_hostEnv : m_globalEnv;
+    if (!env->table) {
+        env->table = std::make_shared<EzTable>();
+    }
     if (m_hostEnv && !findEnvironmentWithBinding(m_hostEnv, name)) {
-        if (const auto scriptEnv = findVisibleEnvironment(m_moduleName, name)) {
+        const auto& rootName = m_rootModuleName.empty() ? m_moduleName : m_rootModuleName;
+        if (const auto scriptEnv = findVisibleEnvironment(rootName, name)) {
             env = scriptEnv;
         }
     }
@@ -2211,7 +2302,7 @@ void Interpreter::setGlobal(const std::string &name, const StackValue &value, bo
             throw std::runtime_error("[INTERPRETER][ERROR]: Cannot assign to const '" + name + "'");
         }
 
-        entries[EzTableKey{name}] = std::make_shared<StackValue>(value);
+        it->second = std::make_shared<StackValue>(value);
         return;
     }
 
@@ -2229,13 +2320,21 @@ void Interpreter::setGlobalEnvironment(EzEnvironmentPtr env) {
         env->table = std::make_shared<EzTable>();
     }
 
-    m_hostEnv = env;
-    m_globalEnv = env;
-    for (auto& [_, moduleEnv] : m_moduleEnvironments) {
-        moduleEnv->parent = m_hostEnv;
+    m_hostEnv = std::move(env);
+    for (auto& [_, module] : m_modules) {
+        if (module && module->environment) {
+            module->environment->parent = m_hostEnv;
+        }
     }
-    if (const auto root = m_moduleEnvironments.find(m_moduleName); root != m_moduleEnvironments.end()) {
-        m_globalEnv = root->second;
+    resetModuleContext();
+}
+
+void Interpreter::resetModuleContext() {
+    m_currentModuleName = m_rootModuleName.empty() ? m_moduleName : m_rootModuleName;
+    if (const auto root = moduleRuntime(m_currentModuleName)) {
+        m_globalEnv = root->environment;
+    } else {
+        m_globalEnv = m_hostEnv;
     }
 }
 
@@ -2247,24 +2346,67 @@ const std::string& Interpreter::currentModuleName() const {
     return m_currentModuleName;
 }
 
+std::shared_ptr<EzModuleRuntime> Interpreter::moduleRuntime(const std::string& moduleName) const {
+    if (const auto module = m_modules.find(moduleName); module != m_modules.end()) {
+        return module->second;
+    }
+
+    return {};
+}
+
+std::shared_ptr<EzModuleRuntime> Interpreter::currentModuleRuntime() const {
+    return moduleRuntime(currentModuleName());
+}
+
 EzEnvironmentPtr Interpreter::currentModuleEnvironment() const {
-    if (const auto env = m_moduleEnvironments.find(currentModuleName()); env != m_moduleEnvironments.end()) {
-        return env->second;
+    if (const auto module = currentModuleRuntime()) {
+        return module->environment;
     }
 
     return m_globalEnv;
 }
 
 EzEnvironmentPtr Interpreter::moduleEnvironment(const std::string& moduleName) const {
-    if (const auto env = m_moduleEnvironments.find(moduleName); env != m_moduleEnvironments.end()) {
-        return env->second;
+    if (const auto module = moduleRuntime(moduleName)) {
+        return module->environment;
     }
 
     return nullptr;
 }
 
 std::unordered_map<std::string, EzEnvironmentPtr> Interpreter::moduleEnvironments() const {
-    return m_moduleEnvironments;
+    std::unordered_map<std::string, EzEnvironmentPtr> result;
+    result.reserve(m_modules.size());
+    for (const auto& [name, module] : m_modules) {
+        if (module && module->environment) {
+            result.emplace(name, module->environment);
+        }
+    }
+    return result;
+}
+
+std::vector<std::string> Interpreter::moduleNames() const {
+    std::vector<std::string> result;
+    result.reserve(m_modules.size());
+    for (const auto& [name, module] : m_modules) {
+        if (module) {
+            result.push_back(name);
+        }
+    }
+    return result;
+}
+
+const std::string& Interpreter::rootModuleName() const {
+    return m_rootModuleName.empty() ? m_moduleName : m_rootModuleName;
+}
+
+bool Interpreter::isNameExported(const EzModuleRuntime& module, const std::string& name) const {
+    return !module.hasExportList || module.exports.contains(name);
+}
+
+bool Interpreter::isImportAllowed(const EzModuleLink& link, const std::string& name) const {
+    return link.importAll || std::find(link.importedNames.begin(), link.importedNames.end(), name) !=
+                             link.importedNames.end();
 }
 
 bool Interpreter::isBindingVisible(const std::string& fromModule,
@@ -2274,71 +2416,82 @@ bool Interpreter::isBindingVisible(const std::string& fromModule,
         return true;
     }
 
-    if (const auto exported = m_moduleExports.find(toModule); exported != m_moduleExports.end() && !exported->second.contains(name)) {
+    const auto from = moduleRuntime(fromModule);
+    const auto to = moduleRuntime(toModule);
+    if (!from || !to || !isNameExported(*to, name)) {
         return false;
     }
 
-    if (const auto selected = m_importedNames.find(fromModule); selected != m_importedNames.end()) {
-        if (const auto module = selected->second.find(toModule); module != selected->second.end()) {
-            return module->second.contains(name);
-        }
-    }
-
-    const auto imports = m_moduleImports.find(fromModule);
-    if (imports == m_moduleImports.end()) {
-        return false;
-    }
-
-    return std::any_of(imports->second.begin(), imports->second.end(), [&](const EzModuleLink& link) {
-        return link.toModule == toModule;
+    return std::any_of(from->imports.begin(), from->imports.end(), [&](const EzModuleLink& link) {
+        return link.toModule == toModule && isImportAllowed(link, name);
     });
 }
 
 EzEnvironmentPtr Interpreter::findVisibleEnvironment(const std::string& moduleName, const std::string& name) const {
-    const auto module = m_moduleEnvironments.find(moduleName);
-    if (module == m_moduleEnvironments.end()) {
+    const auto module = moduleRuntime(moduleName);
+    if (!module || !module->environment) {
         return nullptr;
     }
 
-    if (const auto own = findEnvironmentWithBinding(module->second, name)) {
-        return own;
+    if (module->environment->table && module->environment->table->entries.contains(EzTableKey{name})) {
+        return module->environment;
     }
 
-    std::unordered_set<std::string> visited;
+    // Host bindings are reached through every module environment's parent and
+    // intentionally take precedence over imported bindings.
+    if (const auto hostOwner = findEnvironmentWithBinding(m_hostEnv, name)) {
+        return hostOwner;
+    }
+
+    std::unordered_set<std::string> visited{moduleName};
     std::vector<EzEnvironmentPtr> results;
-    visited.insert(moduleName);
-    findVisibleEnvironments(moduleName, name, visited, results);
+    findVisibleModuleEnvironments(moduleName, name, visited, results);
+
+    if (results.size() > 1) {
+        throw std::runtime_error("[INTERPRETER][ERROR]: Ambiguous import of '" + name +
+                                 "' in module '" + moduleName + "'");
+    }
+
     return results.empty() ? nullptr : results.front();
 }
 
-void Interpreter::findVisibleEnvironments(const std::string& moduleName,
-                                          const std::string& name,
-                                          std::unordered_set<std::string>& visited,
-                                          std::vector<EzEnvironmentPtr>& results) const {
-    const auto imports = m_moduleImports.find(moduleName);
-    if (imports == m_moduleImports.end()) {
+void Interpreter::findVisibleModuleEnvironments(const std::string& moduleName,
+                                                const std::string& name,
+                                                std::unordered_set<std::string>& visited,
+                                                std::vector<EzEnvironmentPtr>& results) const {
+    const auto from = moduleRuntime(moduleName);
+    if (!from) {
         return;
     }
 
-    for (const auto& link : imports->second) {
-        if (!visited.insert(link.toModule).second || !isBindingVisible(moduleName, link.toModule, name)) {
+    for (const auto& link : from->imports) {
+        if (!isImportAllowed(link, name) || !isBindingVisible(moduleName, link.toModule, name)) {
             continue;
         }
-        const auto imported = m_moduleEnvironments.find(link.toModule);
-        if (imported == m_moduleEnvironments.end()) {
+
+        if (visited.contains(link.toModule)) {
             continue;
         }
-        // Only the imported module's own bindings are imported. Its host
-        // parent is already reachable through the importing module's parent.
-        if (imported->second->table && imported->second->table->entries.contains(EzTableKey{name})) {
-            results.push_back(imported->second);
-            return;
+
+        const auto to = moduleRuntime(link.toModule);
+        if (!to || !to->environment) {
+            continue;
         }
-        if (std::find(link.importedNames.begin(), link.importedNames.end(), name) == link.importedNames.end()) {
-            findVisibleEnvironments(link.toModule, name, visited, results);
+
+        auto branchVisited = visited;
+        branchVisited.insert(link.toModule);
+
+        if (to->environment->table && to->environment->table->entries.contains(EzTableKey{name})) {
+            if (std::find(results.begin(), results.end(), to->environment) == results.end()) {
+                results.push_back(to->environment);
+            }
+            continue;
         }
-        if (!results.empty()) {
-            return;
+
+        // Named imports are not re-exported. Plain includes behave like textual
+        // includes and can expose bindings imported by the included module.
+        if (link.importAll) {
+            findVisibleModuleEnvironments(link.toModule, name, branchVisited, results);
         }
     }
 }
@@ -2352,14 +2505,24 @@ StackValue Interpreter::getVisibleGlobal(const std::string& name) const {
 }
 
 const WordDef* Interpreter::findVisibleWord(const std::string& moduleName, const std::string& name) const {
-    if (const auto own = m_words.find(moduleName + "\n" + name); own != m_words.end()) {
+    const auto module = moduleRuntime(moduleName);
+    if (!module) {
+        return nullptr;
+    }
+
+    if (const auto own = module->words.find(name); own != module->words.end()) {
         return &own->second;
     }
 
-    std::unordered_set<std::string> visited;
+    std::unordered_set<std::string> visited{moduleName};
     std::vector<const WordDef*> results;
-    visited.insert(moduleName);
     findVisibleWords(moduleName, name, visited, results);
+
+    if (results.size() > 1) {
+        throw std::runtime_error("[INTERPRETER][ERROR]: Ambiguous import of word '" + name +
+                                 "' in module '" + moduleName + "'");
+    }
+
     return results.empty() ? nullptr : results.front();
 }
 
@@ -2367,24 +2530,37 @@ void Interpreter::findVisibleWords(const std::string& moduleName,
                                    const std::string& name,
                                    std::unordered_set<std::string>& visited,
                                    std::vector<const WordDef*>& results) const {
-    const auto imports = m_moduleImports.find(moduleName);
-    if (imports == m_moduleImports.end()) {
+    const auto from = moduleRuntime(moduleName);
+    if (!from) {
         return;
     }
 
-    for (const auto& link : imports->second) {
-        if (!visited.insert(link.toModule).second || !isBindingVisible(moduleName, link.toModule, name)) {
+    for (const auto& link : from->imports) {
+        if (!isImportAllowed(link, name) || !isBindingVisible(moduleName, link.toModule, name)) {
             continue;
         }
-        if (const auto word = m_words.find(link.toModule + "\n" + name); word != m_words.end()) {
-            results.push_back(&word->second);
-            return;
+
+        if (visited.contains(link.toModule)) {
+            continue;
         }
-        if (std::find(link.importedNames.begin(), link.importedNames.end(), name) == link.importedNames.end()) {
-            findVisibleWords(link.toModule, name, visited, results);
+
+        const auto to = moduleRuntime(link.toModule);
+        if (!to) {
+            continue;
         }
-        if (!results.empty()) {
-            return;
+
+        auto branchVisited = visited;
+        branchVisited.insert(link.toModule);
+
+        if (const auto word = to->words.find(name); word != to->words.end()) {
+            if (std::find(results.begin(), results.end(), &word->second) == results.end()) {
+                results.push_back(&word->second);
+            }
+            continue;
+        }
+
+        if (link.importAll) {
+            findVisibleWords(link.toModule, name, branchVisited, results);
         }
     }
 }
@@ -2409,6 +2585,8 @@ void Interpreter::execute() {
             throw makeRuntimeException(e.what());
         }
     }
+
+    resetModuleContext();
 }
 
 std::string Interpreter::buildRuntimeErrorContext(const size_t line, const size_t column) const {

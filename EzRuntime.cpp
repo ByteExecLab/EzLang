@@ -39,6 +39,7 @@ void EzRuntime::initialize() {
 
     prepareExecution();
     m_interpreter.execute();
+    m_interpreter.resetModuleContext();
     m_initialized = true;
 }
 
@@ -121,6 +122,18 @@ bool EzRuntime::hasGlobal(const std::string& name) const {
     return m_interpreter.hasGlobal(name);
 }
 
+EzEnvironmentPtr EzRuntime::moduleEnvironment(const std::string& moduleName) const {
+    return m_interpreter.moduleEnvironment(moduleName);
+}
+
+std::vector<std::string> EzRuntime::moduleNames() const {
+    return m_interpreter.moduleNames();
+}
+
+std::string EzRuntime::rootModuleName() const {
+    return m_interpreter.rootModuleName();
+}
+
 StackValue EzRuntime::getGlobal(const std::string& name) const {
     return m_interpreter.getGlobal(name);
 }
@@ -131,10 +144,6 @@ void EzRuntime::setGlobal(const std::string& name, const StackValue& value, cons
 
 EzEnvironmentPtr EzRuntime::globalEnvironment() const {
     return m_globalEnv;
-}
-
-EzEnvironmentPtr EzRuntime::moduleEnvironment(const std::string& moduleName) const {
-    return m_interpreter.moduleEnvironment(moduleName);
 }
 
 bool EzRuntime::hasWordInModule(const std::string& moduleName, const std::string& name) const {

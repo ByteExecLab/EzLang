@@ -743,8 +743,8 @@ end
                 return EzLoadedModule{.moduleName = path, .source = scopedSources.at(path)};
             };
             EzEngine scopedEngine(EzEngineConfig{.nativeRegistrars = {}, .importResolver = scopedResolver});
-            const auto scopedProgram = scopedEngine.compile(R"(#"left-scope.ez"
-#"right-scope.ez"
+            const auto scopedProgram = scopedEngine.compile(R"(import { value } from "left-scope.ez"
+import { score } from "right-scope.ez"
 word left-result 0
     value
 end

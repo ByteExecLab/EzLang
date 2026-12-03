@@ -12,6 +12,7 @@ namespace {
     struct IncludeDirective {
         size_t line = 0;
         std::string importPath;
+        bool importAll = false;
         std::vector<std::string> importedNames;
     };
 
@@ -67,6 +68,7 @@ namespace {
                 continue;
             }
 
+            bool importAll = true;
             std::vector<std::string> importedNames;
             if (trimmed.rfind("export", 0) == 0 && (trimmed.size() == 6 || trimmed[6] == ' ' || trimmed[6] == '\t' || trimmed[6] == '{')) {
                 const auto open = trimmed.find('{');
@@ -91,6 +93,7 @@ namespace {
                 if (importedNames.empty()) {
                     throwLoadError("Import directive must name at least one binding", module.moduleName, lineNumber, 1, "    " + line + "\n    ^\n");
                 }
+                importAll = false;
                 trimmed = trimmed.substr(close + 1);
                 const auto from = trimmed.find("from");
                 trimmed = trimmed.substr(from + 4);
@@ -116,6 +119,7 @@ namespace {
             directives.push_back(IncludeDirective{
                 .line = lineNumber,
                 .importPath = trimmed.substr(firstQuote + 1, secondQuote - firstQuote - 1),
+                .importAll = importAll,
                 .importedNames = std::move(importedNames)
             });
         }
@@ -176,6 +180,7 @@ namespace {
                     .line = directive.line,
                     .moduleIndex = importedIndex,
                     .importPath = directive.importPath,
+                    .importAll = directive.importAll,
                     .importedNames = directive.importedNames
                 });
             }

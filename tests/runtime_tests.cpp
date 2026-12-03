@@ -673,9 +673,12 @@ word spin 0
     end
 end
 )"},
-            {"right.ez", R"(export { value }
+            {"right.ez", R"(export { value, marker }
 word value 0
     22
+end
+word marker 0
+    0
 end
 )"}
         };
@@ -687,8 +690,8 @@ end
             }
         });
 
-        const auto program = engine.compile(R"(#"left.ez"
-#"right.ez"
+        const auto program = engine.compile(R"(import { value } from "left.ez"
+import { marker } from "right.ez"
 word rootValue 0
     value
 end
@@ -722,6 +725,193 @@ end
         requireOk(afterBoom, "module call after a module failure");
         require(requireInt(afterBoom.values.at(0), "right value after failure") == 22,
                 "a failure in one module must not disturb another module's calls");
+    }
+
+    // ---------------------------------------------------------------------
+    // Module contexts and visibility.
+    // ---------------------------------------------------------------------
+
+    void rootModuleIsDefaultAfterTrailingInclude() {
+        const std::unordered_map<std::string, std::string> sources = {
+            {"trailing.ez", R"(word trailing-value 0
+    7
+end
+)"}
+        };
+
+        EzEngine engine(EzEngineConfig{
+            .nativeRegistrars = {},
+            .importResolver = [&sources](const std::string&, const std::string& path) {
+                return EzLoadedModule{.moduleName = path, .source = sources.at(path)};
+            }
+        });
+
+        const auto program = engine.compile(R"(
+0 var root-value
+word read-root 0
+    @root-value
+end
+word read-trailing 0
+    trailing-value
+end
+#"trailing.ez"
+)", "trailing-root.ez");
+
+        EzRuntime runtime = engine.createRuntime(program);
+        requireOk(runtime.pcallInitialize(), "trailing include initialize");
+        require(runtime.rootModuleName() == "trailing-root.ez", "runtime should report the root module");
+
+        bool sawRoot = false;
+        bool sawTrailing = false;
+        for (const auto& name : runtime.moduleNames()) {
+            sawRoot = sawRoot || name == "trailing-root.ez";
+            sawTrailing = sawTrailing || name == "trailing.ez";
+        }
+        require(sawRoot && sawTrailing, "runtime should report every resolved module");
+
+        require(requireInt(runtime.getGlobal("root-value"), "root global after trailing include") == 0,
+                "the host global lookup should stay in the root module");
+        require(requireInt(runtime.callWord("read-root").at(0), "root word after trailing include") == 0,
+                "a trailing include must not replace the root module's call context");
+        require(requireInt(runtime.callWord("read-trailing").at(0), "imported word after trailing include") == 7,
+                "root words should still see a trailing imported module");
+    }
+
+    void moduleWordsKeepTheirDefiningEnvironment() {
+        const std::unordered_map<std::string, std::string> sources = {
+            {"owner.ez", R"(export { owner-read, owner-bump }
+10 var value
+word owner-read 0
+    @value
+end
+word owner-bump 1
+    @value + ! value
+end
+)"},
+            {"other.ez", R"(export { other-read }
+20 var value
+word other-read 0
+    @value
+end
+)"}
+        };
+
+        EzEngine engine(EzEngineConfig{
+            .nativeRegistrars = {},
+            .importResolver = [&sources](const std::string&, const std::string& path) {
+                return EzLoadedModule{.moduleName = path, .source = sources.at(path)};
+            }
+        });
+
+        const auto program = engine.compile(R"(import { owner-read, owner-bump } from "owner.ez"
+import { other-read } from "other.ez"
+word read-owner 0
+    owner-read
+end
+word read-other 0
+    other-read
+end
+word bump-owner 1
+    owner-bump
+end
+)", "defining-root.ez");
+
+        EzRuntime runtime = engine.createRuntime(program);
+        requireOk(runtime.pcallInitialize(), "defining module initialize");
+
+        require(requireInt(runtime.callWord("read-owner").at(0), "owner value") == 10,
+                "an imported word must read its defining module's global");
+        require(requireInt(runtime.callWord("read-other").at(0), "other value") == 20,
+                "same-named globals must stay isolated per module");
+
+        requireOk(runtime.pcallWord("bump-owner", {StackValue{5}}), "bump owner");
+        require(requireInt(runtime.callWord("read-owner").at(0), "owner value after bump") == 15,
+                "assignment must update the defining module's binding");
+        require(requireInt(runtime.callWord("read-other").at(0), "other value after bump") == 20,
+                "assignment in one module must not touch another module's binding");
+    }
+
+    void duplicateImportDirectivesAreAdditive() {
+        const std::unordered_map<std::string, std::string> sources = {
+            {"lib.ez", R"(word public-name 0
+    1
+end
+word extra-name 0
+    2
+end
+)"}
+        };
+
+        EzEngine engine(EzEngineConfig{
+            .nativeRegistrars = {},
+            .importResolver = [&sources](const std::string&, const std::string& path) {
+                return EzLoadedModule{.moduleName = path, .source = sources.at(path)};
+            }
+        });
+
+        const auto program = engine.compile(R"(import { public-name } from "lib.ez"
+#"lib.ez"
+word read-public 0
+    public-name
+end
+word read-extra 0
+    extra-name
+end
+)", "duplicate-import-root.ez");
+
+        EzRuntime runtime = engine.createRuntime(program);
+        requireOk(runtime.pcallInitialize(), "duplicate import initialize");
+        require(requireInt(runtime.callWord("read-public").at(0), "selected name") == 1,
+                "a named import should expose its selected name");
+        require(requireInt(runtime.callWord("read-extra").at(0), "plain include after named import") == 2,
+                "a later plain include should add all exported names, not inherit the earlier filter");
+    }
+
+    void ambiguousImportsAreRejected() {
+        const std::unordered_map<std::string, std::string> sources = {
+            {"left-ambiguous.ez", R"(export { shared }
+11 var shared
+word shared 0
+    11
+end
+)"},
+            {"right-ambiguous.ez", R"(export { shared }
+22 var shared
+word shared 0
+    22
+end
+)"}
+        };
+
+        EzEngine engine(EzEngineConfig{
+            .nativeRegistrars = {},
+            .importResolver = [&sources](const std::string&, const std::string& path) {
+                return EzLoadedModule{.moduleName = path, .source = sources.at(path)};
+            }
+        });
+
+        const auto program = engine.compile(R"(#"left-ambiguous.ez"
+#"right-ambiguous.ez"
+word read-shared-word 0
+    shared
+end
+word read-shared-global 0
+    @shared
+end
+)", "ambiguous-root.ez");
+
+        EzRuntime runtime = engine.createRuntime(program);
+        requireOk(runtime.pcallInitialize(), "ambiguous import initialize");
+
+        const auto word = runtime.pcallWord("read-shared-word");
+        requireError(word, "Ambiguous import of word 'shared'", "ambiguous word import");
+        require(word.error->location.module == "ambiguous-root.ez",
+                "ambiguous word errors should name the importing module");
+
+        const auto global = runtime.pcallWord("read-shared-global");
+        requireError(global, "Ambiguous import of 'shared'", "ambiguous global import");
+        require(global.error->location.module == "ambiguous-root.ez",
+                "ambiguous global errors should name the importing module");
     }
 
     // ---------------------------------------------------------------------
@@ -1129,6 +1319,10 @@ int main() {
         {"runawayScriptReturnsQuickly", runawayScriptReturnsQuickly},
         {"nativeWordErrorsAreWrappedAsRuntimeErrors", nativeWordErrorsAreWrappedAsRuntimeErrors},
         {"pcallWordInModuleKeepsModulesApart", pcallWordInModuleKeepsModulesApart},
+        {"rootModuleIsDefaultAfterTrailingInclude", rootModuleIsDefaultAfterTrailingInclude},
+        {"moduleWordsKeepTheirDefiningEnvironment", moduleWordsKeepTheirDefiningEnvironment},
+        {"duplicateImportDirectivesAreAdditive", duplicateImportDirectivesAreAdditive},
+        {"ambiguousImportsAreRejected", ambiguousImportsAreRejected},
         {"valuesCrossTheBoundaryIntact", valuesCrossTheBoundaryIntact},
         {"typedUserDataHelpersWork", typedUserDataHelpersWork},
         {"emptyArrayLiteralIsATable", emptyArrayLiteralIsATable},

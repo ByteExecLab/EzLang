@@ -175,6 +175,7 @@ EzCompiledProgram EzEngine::compile(const EzLoadedModule& root) const {
                 .fromModule = module.moduleName,
                 .importPath = import.importPath,
                 .toModule = graph.modules[import.moduleIndex].moduleName,
+                .importAll = import.importAll,
                 .importedNames = import.importedNames
             });
         }

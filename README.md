@@ -319,7 +319,9 @@ Each `EzRuntime` owns a host/root environment and one environment per resolved m
 Each module environment chains to the host environment through `EzEnvironment::parent`.
 That means two runtimes created from the same compiled program do not share globals unless the host chooses to share the host environment.
 
-`setGlobal(...)`, `getGlobal(...)`, `globalEnvironment()`, and `setGlobalEnvironment(...)` operate on the host environment. Existing root-module bindings are still found and updated by `getGlobal(...)` and `setGlobal(...)` for compatibility. `moduleEnvironment(name)` provides direct access to a specific module's own bindings.
+`globalEnvironment()` returns the host environment, and `setGlobalEnvironment(...)` replaces it before initialization. `setGlobal(...)`, `getGlobal(...)`, and `hasGlobal(...)` use the root module's visible lookup path. New names are created in the host environment, while existing root-visible module bindings are updated in their owning module. `moduleEnvironment(name)` provides direct access to a specific module's own bindings, and `moduleNames()` / `rootModuleName()` expose the resolved module set and default host call context.
+
+Unqualified host calls always start from the root module. They do not inherit the module of the last token executed during initialization.
 
 Typical default behavior:
 
@@ -432,7 +434,7 @@ This keeps embedding safe and host-controlled instead of forcing direct disk acc
 
 Every module gets its own `EzEnvironment`, with the shared host environment as its parent. A word executes in the environment of the module that defined it, not the caller's module. Same-named words and globals therefore remain independent.
 
-A plain `#"path"` include retains the original visibility behavior: all words and module globals in the included dependency chain are visible to the including module. Its own definitions take precedence over imported names. Host-provided native words are visible in every module.
+A plain `#"path"` include retains the original visibility behavior: all words and module globals in the included dependency chain are visible to the including module. Its own definitions take precedence over imported names, and host bindings take precedence over imports. Host-provided native words are visible in every module.
 
 Add an `export` directive to make visibility explicit. Once present, only the listed words and globals can be imported:
 
@@ -453,6 +455,8 @@ import { square } from "std/std_math.ez"
 ```
 
 Names omitted by `export` or by a selective `import` produce normal unknown-word or undefined-global errors. Directives occupy one source line. A selective import exposes only that module's listed bindings; it does not re-export the dependency's own imports.
+
+Multiple directives for the same module are additive: a later plain include exposes that module's full export set even if an earlier directive selected only a few names. If two different imported modules expose the same name, lookup fails with an ambiguity error instead of silently choosing one; use a selective import or a module-qualified call to disambiguate.
 
 Hosts can inspect module state and call same-named words unambiguously:
 
@@ -509,7 +513,7 @@ ctest --test-dir build --output-on-failure
 The CTest suite covers three layers:
 
 - `ezlang_embed_smoke` — the embedding surface end to end (modules, include-once, environments)
-- `ezlang_runtime_tests` — `EzRuntime` itself: `pcallInitialize`, `pcallWord`, `pcallWordInModule`, state hygiene after a failed call, and every runtime limit (instruction budget, call depth, stack depth, table entries, string bytes, allocation budget, host cancellation), including a runaway script that must be stopped promptly
+- `ezlang_runtime_tests` — `EzRuntime` itself: `pcallInitialize`, `pcallWord`, `pcallWordInModule`, root-module call context, defining-module state, additive imports, ambiguous-import errors, state hygiene after a failed call, and every runtime limit (instruction budget, call depth, stack depth, table entries, string bytes, allocation budget, host cancellation), including a runaway script that must be stopped promptly
 - `ezlang_embed_basic`, `ezlang_embed_modules`, `ezlang_embed_sandbox`, `ezlang_embed_values` — the runnable examples, which double as smoke tests
 
 `ezlang_runtime_tests` prints one line per case and a `passed/total` summary, so a failure names the behaviour that broke. Language-level tests are `.ez` scripts in `tests/` compared against their `.out` files — `table_reference.ez` pins the reference semantics above, `table_helpers.ez` the collection words, and `empty_literals.ez` the empty `[ ]` / `{ }` literals.

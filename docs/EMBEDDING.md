@@ -99,11 +99,14 @@ Resource limits do not automatically restrict host functions. Expose only the na
 
 Each runtime has a host/root `EzEnvironment` and one environment per module, with each module environment's `parent` pointing at the host environment.
 
-- `setGlobal(...)` creates a host binding before initialization and updates an existing visible root binding.
-- `getGlobal(...)` reads host and visible root-module bindings.
+- `setGlobal(...)` creates a host binding when no root-visible binding exists and updates an existing visible binding in its owning environment.
+- `getGlobal(...)`, `setGlobal(...)`, and `hasGlobal(...)` use the root module's visible lookup path.
 - `globalEnvironment()` returns the host environment.
 - `setGlobalEnvironment(...)` replaces the host environment before initialization and reparents module environments to it.
 - `moduleEnvironment(name)` inspects one module's own bindings, including private bindings.
+- `moduleNames()` lists resolved modules, and `rootModuleName()` reports the default call context.
+
+Unqualified host calls (`callWord(...)`, `pcallWord(...)`) always start from the root module. Finishing initialization never leaves the runtime pointed at the module that happened to contain the last token.
 
 Two runtimes are isolated by default. To intentionally share host state, create one `shared_ptr<EzEnvironment>` and install it into both runtimes **before** initialization. Module-private bindings are not shared by that operation.
 
@@ -122,7 +125,11 @@ EzEngine engine(EzEngineConfig{
 
 The returned `moduleName` is the deduplication and environment identity. A module body executes once per runtime even in a diamond graph. Missing resolvers, resolver failures, empty names, and recursive includes are load errors.
 
-Plain includes keep everything-visible behavior. `export { ... }` limits a module's public bindings; `import { ... } from "..."` selects only particular names. Script export rules do not prevent the trusted host from inspecting `moduleEnvironment(...)` or making a module-qualified call.
+Plain includes keep everything-visible behavior. `export { ... }` limits a module's public bindings; `import { ... } from "..."` selects only particular names. Multiple directives for the same module are additive, so a plain include after a selective import exposes the full export set.
+
+A module's own names win over imports, and host bindings win over imported bindings. If two different imported modules expose the same name, lookup fails with a runtime ambiguity error instead of silently picking one; use a selective import or a module-qualified call to disambiguate.
+
+Script export rules do not prevent the trusted host from inspecting `moduleEnvironment(...)` or making a module-qualified call.
 
 ```cpp
 auto result = runtime.pcallWordInModule("counter.ez", "reads");

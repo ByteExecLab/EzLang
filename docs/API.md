@@ -45,7 +45,7 @@ This is the result of `EzEngine::compile(...)`.
 - `source`: the root module source text
 - `tokens`: the tokenized and block-validated program, in include order, with every included module body emitted once
 - `modules`: every resolved module (root included), each with its name and source
-- `moduleImports`: resolved dependency edges, including selective-import name lists
+- `moduleImports`: resolved dependency edges, including whether each edge is a plain include or a selective import
 - `moduleExports`: explicit export lists for modules that declare them
 
 Each token carries a `module` field, so a single flattened token stream still points every
@@ -175,7 +175,9 @@ Current behavior:
 - each module environment's `parent` is the shared host environment
 - `var` and `const` create bindings in the executing module's environment, storing the value on the stack as the initial value (`0 var x` is `0 ! x`)
 - `@name` reads the current module's own bindings, its host parent, and visible imports
+- host bindings shadow imported bindings with the same name
 - `value ! name` updates an existing visible binding, respecting `const`
+- ambiguous imports are rejected instead of resolved by source order
 - `setGlobal(...)` creates host/root bindings and updates existing visible root-module bindings
 - `moduleEnvironment(...)` accesses one module's own binding container
 - words execute in their defining module's environment, not the caller's environment
@@ -412,6 +414,8 @@ public:
     void setGlobal(const std::string& name, const StackValue& value, bool isConst = false);
     [[nodiscard]] EzEnvironmentPtr globalEnvironment() const;
     [[nodiscard]] EzEnvironmentPtr moduleEnvironment(const std::string& moduleName) const;
+    [[nodiscard]] std::vector<std::string> moduleNames() const;
+    [[nodiscard]] std::string rootModuleName() const;
     [[nodiscard]] bool hasWordInModule(const std::string& moduleName, const std::string& name) const;
     std::vector<StackValue> callWordInModule(const std::string& moduleName, const std::string& name,
                                              const std::vector<StackValue>& args = {});
@@ -460,10 +464,13 @@ Calls a word by name and returns the values the word leaves on the stack above t
 Behavior:
 
 - auto-initializes the runtime if needed
+- resolves the word from the root module's visible words
 - pushes provided args onto the stack
 - executes the word
 - returns outputs as `std::vector<StackValue>`
 - restores stack balance on failure
+
+Use `callWordInModule(...)` when the host needs an exact module-qualified target.
 
 Throws:
 
@@ -541,22 +548,25 @@ This lets the host tighten or relax limits for future `initialize()`, `pcallInit
 
 #### `hasWord(...)`
 
-Returns whether the runtime knows about a word.
+Returns whether the root module can resolve a word.
 
 Current behavior:
 
 - returns `false` before initialization
-- returns word presence after initialization
+- returns root-visible word presence after initialization
+- host calls always use the root module, not whatever module happened to execute last
 
 #### `hasGlobal(...)`
 
-Checks whether a host/root global exists. Script-declared module globals can be inspected through `moduleEnvironment(...)`.
+Checks whether the root module can see a global.
+
+Lookup follows the same path as script `@name` reads from the root module: host bindings, the root module's own bindings, then visible imports. Script-declared module globals can be inspected directly through `moduleEnvironment(...)`.
 
 #### `getGlobal(...)`
 
-Reads a host or visible root-module global value.
+Reads a host or root-visible module global value.
 
-Throws if the global does not exist.
+Throws if the global does not exist or if two imports expose the same name ambiguously.
 
 #### `setGlobal(...)`
 
@@ -564,12 +574,13 @@ Creates or updates a global.
 
 Behavior:
 
-- creates the global if it does not exist
-- updates the global if it already exists
+- uses the same root-visible lookup path as `getGlobal(...)`
+- creates the global in the host environment if no visible binding exists
+- updates the owning module environment when the name is already visible there
 - throws if the existing global is const
 - `isConst` only affects first creation
 
-New bindings are created in the host environment. Existing visible root-module bindings are updated for compatibility. Module-private bindings require `moduleEnvironment(...)`.
+Module-private bindings require `moduleEnvironment(...)`.
 
 #### `globalEnvironment()`
 
@@ -592,13 +603,19 @@ Behavior:
 
 Returns the named module's own environment, or `nullptr` if that module was not resolved. Its `parent` is the shared host environment. This is useful for inspecting private module state without making it visible to script imports.
 
+#### `moduleNames()` and `rootModuleName()`
+
+`moduleNames()` returns every resolved module name known to the runtime.
+
+`rootModuleName()` returns the module that `callWord(...)`, `hasWord(...)`, `getGlobal(...)`, and `hasGlobal(...)` use as their default lookup context. The root module is an explicit runtime context; it is never inferred from the last token that happened to execute.
+
 #### `hasWordInModule(...)`
 
-Checks a word in one exact module. Like `hasWord(...)`, returns `false` before initialization.
+Checks a word in one exact module. Native words are host-global, so they report as present in every module. Like `hasWord(...)`, returns `false` before initialization.
 
 #### `callWordInModule(...)` / `pcallWordInModule(...)`
 
-Calls a word by exact defining module and name. This disambiguates same-named words in different modules; it does not bypass script export checks for script-side imports. The protected form returns an `EzCallResult`.
+Calls a word by exact defining module and name. This disambiguates same-named words in different modules and exposes private module words to the trusted host; it does not change what script-side imports can see. The protected form returns an `EzCallResult`.
 
 #### `rawInterpreter()`
 
@@ -779,6 +796,15 @@ struct EzModuleImport {
     size_t line = 0;
     size_t moduleIndex = 0;
     std::string importPath;
+    bool importAll = false;
+    std::vector<std::string> importedNames;
+};
+
+struct EzModuleLink {
+    std::string fromModule;
+    std::string importPath;
+    std::string toModule;
+    bool importAll = false;
     std::vector<std::string> importedNames;
 };
 
@@ -821,10 +847,13 @@ Rules:
 Visibility rules:
 
 - every module has a separate `EzEnvironment` chained to the shared host/root environment
+- lookup starts with local frame bindings, then the current module's own bindings, then the host environment, then visible imports
 - plain `#"path"` includes preserve everything-visible behavior, including transitive dependencies
 - `export { name, ... }` restricts script-visible words and globals to the listed names
 - `import { name, ... } from "path"` exposes only the selected exported names and does not re-export transitive dependencies
 - a module's own definitions take precedence over imports; a word always executes in its defining module
+- multiple import directives for the same module are additive: any plain include makes all exported names visible
+- if two different imported modules expose the same name, lookup fails with an ambiguity error instead of silently choosing one
 - native words remain host-global and available to every module
 - directives occupy one line
 
