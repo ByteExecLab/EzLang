@@ -1152,15 +1152,18 @@ opcode set and refuses anything outside it, so most programs fail on it with
 anything a host depends on.
 
 What the VM does run today: literals, arithmetic, `print`, the variable forms —
-`let`, `set`, `var`, `@name`, `value ! name` — and word definitions and calls,
-with the interpreter's rules for all of them (a frame per call, `let` refusing a
+`let`, `set`, `var`, `@name`, `value ! name` — word definitions and calls,
+`if`/`else`/`endif`, `while`/`do`/`end`, `break`, `continue`, the six
+comparisons and the stack shufflers, with the interpreter's rules for all of them (a frame per call, `let` refusing a
 rebind, `set` reaching only a local it can see, globals only through their
 explicit syntax, arity checked at the call site, a call-depth limit).
 
-Two divergences are known and recorded in `tests/parity_tests.cpp` rather than
+Three divergences are known and recorded in `tests/parity_tests.cpp` rather than
 hidden: a word defined inside a call is lexical in the interpreter but
-module-wide on the VM, and the VM decides at compile time whether a bare name is
-a call or a local read, so a local and a word cannot share a name there.
+module-wide on the VM; the VM decides at compile time whether a bare name is a
+call or a local read, so a local and a word cannot share a name there; and a
+block has a frame of its own in the interpreter but not on the VM, so a `let` in
+a loop body starts fresh each iteration only in the interpreter.
 
 `tests/parity_tests.cpp` runs every script in `tests/` on both and compares the
 output or the failure, and it fails when the two disagree in a way not recorded

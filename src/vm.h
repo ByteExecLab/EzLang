@@ -64,6 +64,15 @@ private:
         std::string word;
     };
 
+    /**
+     * Whether a value counts as true in a condition.
+     *
+     * The interpreter's rule, so a condition decides the same way on both
+     * engines: nil and an empty string are false, numbers are true when
+     * non-zero, and a table or user data is always true.
+     */
+    [[nodiscard]] static bool isTruly(const StackValue& value);
+
     /** A name from the constant table, or a failure naming the instruction. */
     [[nodiscard]] const std::string& nameAt(const Instruction& ins, const char* opcode) const;
 
@@ -72,6 +81,22 @@ private:
 
     /** The frame a `set` may write to, or null when no visible frame holds the name. */
     [[nodiscard]] StackValue* findWritableLocal(const std::string& name);
+
+    /**
+     * A loop the program is inside, so `break` and `continue` know where to go.
+     *
+     * A break is compiled as a jump to just past the loop; a continue as a jump
+     * to the loop's condition, which is the instruction the loop jumps back to.
+     */
+    /** Whether the condition being tested belongs to an `if` or a `while`. */
+    bool m_inWhileCondition = false;
+
+    struct LoopContext {
+        std::size_t breakJump = 0;     // the instruction to patch once the loop ends
+        std::size_t continueTarget = 0; // where a `continue` goes
+    };
+
+    std::vector<LoopContext> m_loops;
 
     BytecodeProgram m_program;
     Stack m_stack;

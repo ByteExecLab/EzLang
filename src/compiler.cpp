@@ -18,10 +18,24 @@ namespace {
      * go through this. `words` maps a name to its index in `program.words`, so a
      * call can be emitted before the word it names is compiled.
      */
+    /**
+     * One loop being compiled, from the inside.
+     *
+     * `breakJump` is the index of the instruction a `break` jumps to, patched
+     * once the loop's end is known; `continueTarget` is where a `continue`
+     * goes. A loop nested in another one pushes onto the same vector, so the
+     * innermost loop is the one at the back.
+     */
+    struct LoopPatch {
+        std::size_t breakJump = 0;
+        std::size_t continueTarget = 0;
+    };
+
     void compileInto(BytecodeProgram& program,
                      const std::vector<Token>& tokens,
                      std::unordered_map<std::string, int32_t>& nameConstants,
-                     const std::unordered_map<std::string, int32_t>& words);
+                     const std::unordered_map<std::string, int32_t>& words,
+                     std::vector<LoopPatch>& loops);
 
     /**
      * Finds the index of the `end` that closes the block starting at `from`.
@@ -38,6 +52,7 @@ namespace {
                     ++depth;
                     break;
                 case TokenType::END:
+                case TokenType::ENDIF:
                     --depth;
                     if (depth == 0) {
                         return i;
@@ -48,6 +63,123 @@ namespace {
             }
         }
         return tokens.size();
+    }
+
+    /** Where an `if`'s branches start and end. */
+    struct IfBranches {
+        std::size_t ifEnd = 0;      // first token after the if branch: `else` or `endif`
+        bool hasElse = false;
+        std::size_t elseToken = 0;  // index of the `else`, when there is one
+        std::size_t endToken = 0;   // index of the `endif`
+    };
+
+    /**
+     * The jumps emitted for `break` since the innermost loop opened.
+     *
+     * A break's target is only known when its loop ends, so the loop patches
+     * the ones it owns and leaves the outer ones alone.
+     */
+    std::vector<std::size_t> loopBreaks;
+
+    /** Where a `while`'s condition ends and its body starts. */
+    struct WhileParts {
+        std::size_t doToken = 0;   // index of the `do`
+        std::size_t endToken = 0;  // index of the `end`
+    };
+
+    /**
+     * Finds the `do` and `end` of the `while` at `from`.
+     *
+     * The `do` at this nesting level belongs to this loop; a nested loop or
+     * `if` brings its own.
+     */
+    WhileParts findWhileParts(const std::vector<Token>& tokens, const std::size_t from) {
+        WhileParts result;
+        int depth = 0;
+        bool sawDo = false;
+        for (std::size_t i = from + 1; i < tokens.size(); ++i) {
+            switch (tokens[i].type) {
+                case TokenType::WORD:
+                case TokenType::IF:
+                case TokenType::WHILE:
+                    ++depth;
+                    break;
+                case TokenType::DO:
+                    if (depth == 0 && !sawDo) {
+                        result.doToken = i;
+                        sawDo = true;
+                    }
+                    break;
+                case TokenType::ENDIF:
+                    --depth;
+                    break;
+                case TokenType::END:
+                    if (depth == 0) {
+                        result.endToken = i;
+                        return result;
+                    }
+                    --depth;
+                    break;
+                default:
+                    break;
+            }
+        }
+        result.endToken = tokens.size();
+        if (!sawDo) {
+            result.doToken = tokens.size();
+        }
+        return result;
+    }
+
+    /**
+     * Finds the branches of the `if` at `from`.
+     *
+     * The `else` that belongs to this `if` is the first one at this nesting
+     * level; a nested `if` has its own. The `endif` closes it, and nesting is
+     * counted through both `endif` and `end` so an `if` inside a word body
+     * closes on its own `endif`.
+     */
+    IfBranches findIfBranches(const std::vector<Token>& tokens, const std::size_t from) {
+        IfBranches result;
+        int depth = 0;
+        for (std::size_t i = from + 1; i < tokens.size(); ++i) {
+            switch (tokens[i].type) {
+                case TokenType::WORD:
+                case TokenType::IF:
+                case TokenType::WHILE:
+                    ++depth;
+                    break;
+                case TokenType::ELSE:
+                    if (depth == 0 && !result.hasElse) {
+                        result.ifEnd = i;
+                        result.hasElse = true;
+                        result.elseToken = i;
+                    }
+                    break;
+                case TokenType::ENDIF:
+                    if (depth == 0) {
+                        result.endToken = i;
+                        if (!result.hasElse) {
+                            result.ifEnd = i;
+                        }
+                        return result;
+                    }
+                    --depth;
+                    break;
+                case TokenType::END:
+                    --depth;
+                    break;
+                default:
+                    break;
+            }
+        }
+        // Unterminated: the branches end with the tokens, which the parse phase
+        // has already rejected, so this only keeps the compiler total.
+        result.endToken = tokens.size();
+        if (!result.hasElse) {
+            result.ifEnd = tokens.size();
+        }
+        return result;
     }
 }
 
@@ -70,7 +202,8 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens) {
         program.words.push_back(BytecodeWord{.name = name});
     }
 
-    compileInto(program, tokens, nameConstants, words);
+    std::vector<LoopPatch> loops;
+    compileInto(program, tokens, nameConstants, words, loops);
 
     // The trailing halt belongs to no token.
     program.code.emplace_back(OpCode::HLT);
@@ -83,7 +216,8 @@ namespace {
     void compileInto(BytecodeProgram& program,
                      const std::vector<Token>& tokens,
                      std::unordered_map<std::string, int32_t>& nameConstants,
-                     const std::unordered_map<std::string, int32_t>& words) {
+                     const std::unordered_map<std::string, int32_t>& words,
+                     std::vector<LoopPatch>& loops) {
         // Each instruction remembers which token produced it, so the VM can
         // report a failure at the source position instead of only an opcode
         // name.
@@ -145,6 +279,45 @@ namespace {
                 emit(Instruction(OpCode::ADD), tokenIndex);
                 break;
             }
+            // `break` leaves the innermost loop; `continue` goes back to its
+            // condition. Both are jumps, so the VM needs no loop state at all.
+            case TokenType::BREAK: {
+                if (loops.empty()) {
+                    throw EzException(EzError{
+                        .phase = EzErrorPhase::Runtime,
+                        .message = "[ERROR]: 'break' used outside of the loop",
+                        .module = token.module, .line = token.line, .column = token.column,
+                        .snippet = {}
+                    });
+                }
+                // A break's target is the loop's end, which is only known once
+                // the body has been compiled, so it jumps forward by zero for
+                // now and the loop patches every break it owns.
+                emit(Instruction(OpCode::JUMP, 0), tokenIndex);
+                loopBreaks.push_back(program.code.size() - 1);
+                break;
+            }
+            case TokenType::CONTINUE: {
+                if (loops.empty()) {
+                    throw EzException(EzError{
+                        .phase = EzErrorPhase::Runtime,
+                        .message = "[ERROR]: 'continue' used outside of the loop",
+                        .module = token.module, .line = token.line, .column = token.column,
+                        .snippet = {}
+                    });
+                }
+                const auto target = static_cast<int32_t>(loops.back().continueTarget);
+                emit(Instruction(OpCode::JUMP, target - static_cast<int32_t>(program.code.size())),
+                     tokenIndex);
+                break;
+            }
+            // ------------------ Stack shuffling -----------------
+            case TokenType::DUP:  emit(Instruction(OpCode::DUP), tokenIndex); break;
+            case TokenType::SWAP: emit(Instruction(OpCode::SWAP), tokenIndex); break;
+            case TokenType::DROP: emit(Instruction(OpCode::DROP), tokenIndex); break;
+            case TokenType::OVER: emit(Instruction(OpCode::OVER), tokenIndex); break;
+            case TokenType::TUCK: emit(Instruction(OpCode::TUCK), tokenIndex); break;
+            case TokenType::NIP:  emit(Instruction(OpCode::NIP), tokenIndex); break;
             case TokenType::SUB: {
                 emit(Instruction(OpCode::SUB), tokenIndex);
                 break;
@@ -155,6 +328,136 @@ namespace {
             }
             case TokenType::DIV: {
                 emit(Instruction(OpCode::DIV), tokenIndex);
+                break;
+            }
+            // ------------------ Comparisons ------------------
+            //
+            // `=` and the orderings push 1 or 0, the same int the interpreter
+            // pushes, so a condition reads the same on both engines.
+            case TokenType::EQUALS: {
+                emit(Instruction(OpCode::EQ), tokenIndex);
+                break;
+            }
+            case TokenType::NOT_EQUALS: {
+                emit(Instruction(OpCode::NE), tokenIndex);
+                break;
+            }
+            case TokenType::LESS_THAN: {
+                emit(Instruction(OpCode::LT), tokenIndex);
+                break;
+            }
+            case TokenType::LESS_THAN_EQUALS: {
+                emit(Instruction(OpCode::LE), tokenIndex);
+                break;
+            }
+            case TokenType::GREATER_THAN: {
+                emit(Instruction(OpCode::GT), tokenIndex);
+                break;
+            }
+            case TokenType::GREATER_THAN_EQUALS: {
+                emit(Instruction(OpCode::GE), tokenIndex);
+                break;
+            }
+            // ------------------- Control flow ------------------
+            //
+            // `cond if ... endif`: the condition is already on the stack, so it
+            // is tested in place and the false branch is skipped. Both branches
+            // are compiled inline, one after the other, and the `if` branch
+            // jumps over the `else` branch once it has run.
+            case TokenType::IF: {
+                const std::size_t falseJump = program.code.size();
+                emit(Instruction(OpCode::JUMP_IF_FALSE, 0), tokenIndex);
+
+                const auto branches = findIfBranches(tokens, tokenIndex);
+
+                // The `if` branch: everything up to `else` or `endif`.
+                const std::vector<Token> ifBranch(
+                    tokens.begin() + static_cast<long>(tokenIndex + 1),
+                    tokens.begin() + static_cast<long>(branches.ifEnd));
+                compileInto(program, ifBranch, nameConstants, words, loops);
+                for (std::size_t i = falseJump + 1; i < program.code.size(); ++i) {
+                    program.tokenIndex[i] += tokenIndex + 1;
+                }
+
+                std::size_t endJump = 0;
+                if (branches.hasElse) {
+                    endJump = program.code.size();
+                    emit(Instruction(OpCode::JUMP, 0), branches.elseToken);
+                }
+
+                // The `else` branch: empty when there is none.
+                const std::size_t elseStart = branches.hasElse ? branches.elseToken + 1 : branches.endToken;
+                const std::vector<Token> elseBranch(
+                    tokens.begin() + static_cast<long>(elseStart),
+                    tokens.begin() + static_cast<long>(branches.endToken));
+                const std::size_t firstInstruction = program.code.size();
+                compileInto(program, elseBranch, nameConstants, words, loops);
+                for (std::size_t i = firstInstruction; i < program.code.size(); ++i) {
+                    program.tokenIndex[i] += elseStart;
+                }
+
+                // A false condition lands on the else branch, which is the
+                // instruction after everything compiled so far when there is
+                // no else.
+                program.code[falseJump].argInt =
+                    static_cast<int32_t>((branches.hasElse ? endJump + 1 : program.code.size()) - falseJump);
+                if (branches.hasElse) {
+                    program.code[endJump].argInt =
+                        static_cast<int32_t>(program.code.size() - endJump);
+                }
+
+                tokenIndex = branches.endToken; // the `endif` is not a statement
+                break;
+            }
+            // `cond while ... do ... end`: the condition is compiled once and
+            // tested again each time round, so its first instruction is kept
+            // and the loop jumps back to it.
+            case TokenType::WHILE: {
+                const auto loop = findWhileParts(tokens, tokenIndex);
+
+                const std::size_t conditionStart = program.code.size();
+                const std::vector<Token> condition(
+                    tokens.begin() + static_cast<long>(tokenIndex + 1),
+                    tokens.begin() + static_cast<long>(loop.doToken));
+                compileInto(program, condition, nameConstants, words, loops);
+                for (std::size_t i = conditionStart; i < program.code.size(); ++i) {
+                    program.tokenIndex[i] += tokenIndex + 1;
+                }
+
+                const std::size_t exitJump = program.code.size();
+                emit(Instruction(OpCode::JUMP_IF_FALSE_WHILE, 0), loop.doToken);
+
+                // `break` inside the body jumps past the loop, and `continue`
+                // jumps back to the condition: both need the loop's ends, which
+                // are only known once the body has been compiled, so a break
+                // leaves a placeholder to patch here.
+                const std::size_t breaksBefore = loopBreaks.size();
+                loops.push_back(LoopPatch{.breakJump = 0, .continueTarget = conditionStart});
+
+                const std::size_t bodyStart = program.code.size();
+                const std::vector<Token> body(
+                    tokens.begin() + static_cast<long>(loop.doToken + 1),
+                    tokens.begin() + static_cast<long>(loop.endToken));
+                compileInto(program, body, nameConstants, words, loops);
+                for (std::size_t i = bodyStart; i < program.code.size(); ++i) {
+                    program.tokenIndex[i] += loop.doToken + 1;
+                }
+                loops.pop_back();
+
+                // Back to the condition, then past the loop when it is false.
+                emit(Instruction(OpCode::JUMP, static_cast<int32_t>(conditionStart) -
+                                                           static_cast<int32_t>(program.code.size())),
+                     loop.endToken);
+                program.code[exitJump].argInt = static_cast<int32_t>(program.code.size() - exitJump);
+
+                // Every break compiled since this loop opened belongs to it.
+                for (std::size_t i = breaksBefore; i < loopBreaks.size(); ++i) {
+                    const std::size_t at = loopBreaks[i];
+                    program.code[at].argInt = static_cast<int32_t>(program.code.size() - at);
+                }
+                loopBreaks.resize(breaksBefore);
+
+                tokenIndex = loop.endToken;
                 break;
             }
             case TokenType::MOD: {
@@ -219,7 +522,8 @@ namespace {
                 const std::vector<Token> bodyTokens(tokens.begin() + static_cast<long>(tokenIndex + 3),
                                                     tokens.begin() + static_cast<long>(end));
                 const std::size_t firstInstruction = program.code.size();
-                compileInto(program, bodyTokens, nameConstants, words);
+                std::vector<LoopPatch> wordLoops; // a body starts outside any loop
+                compileInto(program, bodyTokens, nameConstants, words, wordLoops);
 
                 // Every body ends with a return, so a call can never fall out of
                 // the end of its own body into the code that follows.

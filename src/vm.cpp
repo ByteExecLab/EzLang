@@ -7,6 +7,25 @@
 #include <iostream>
 #include <variant>
 
+bool VM::isTruly(const StackValue& value) {
+    if (std::holds_alternative<std::monostate>(value)) {
+        return false; // nil is always false
+    }
+    if (std::holds_alternative<bool>(value)) {
+        return std::get<bool>(value);
+    }
+    if (std::holds_alternative<int>(value)) {
+        return std::get<int>(value) != 0;
+    }
+    if (std::holds_alternative<double>(value)) {
+        return std::get<double>(value) != 0.0;
+    }
+    if (std::holds_alternative<std::string>(value)) {
+        return !std::get<std::string>(value).empty();
+    }
+    return true; // a table or user data is always true
+}
+
 void VM::advanceIP() {
     ++m_ip;
 }
@@ -117,6 +136,94 @@ void VM::run() {
 
                 const StackValue& v = m_program.constants[static_cast<std::size_t>(idx)];
                 m_stack.push(v);
+                advanceIP();
+                break;
+            }
+            // ---------------- Stack shuffling --------------------
+            //
+            // The interpreter's own words, so a script that shuffles the stack
+            // behaves the same on both engines. Each one fails with the
+            // interpreter's message when the stack is too short.
+            case OpCode::DUP:
+            case OpCode::SWAP:
+            case OpCode::DROP:
+            case OpCode::OVER:
+            case OpCode::TUCK:
+            case OpCode::NIP: {
+                try {
+                    switch (ins.op) {
+                        case OpCode::DUP:  m_stack.dup();  break;
+                        case OpCode::SWAP: m_stack.swap(); break;
+                        case OpCode::DROP: m_stack.drop(); break;
+                        case OpCode::OVER: m_stack.over(); break;
+                        case OpCode::TUCK: m_stack.tuck(); break;
+                        default: {
+                            // `nip` removes the second value, keeping the top:
+                            // the interpreter has no Stack method for it.
+                            if (m_stack.size() < 2) {
+                                throw std::runtime_error("[ERROR]: Stack underflow for nip operation");
+                            }
+                            const StackValue top = m_stack.pop();
+                            m_stack.pop();
+                            m_stack.push(top);
+                            break;
+                        }
+                    }
+                }
+                catch (const std::exception& e) {
+                    throw fail(e.what());
+                }
+                advanceIP();
+                break;
+            }
+            // ------------------ Comparisons ----------------------
+            //
+            // `=` compares two strings as strings and anything else as a
+            // number, like the interpreter; the ordering comparisons are
+            // numeric only. The result is an int, 1 or 0, which is what the
+            // interpreter pushes and what `isTruly` reads.
+            case OpCode::EQ:
+            case OpCode::NE:
+            case OpCode::LT:
+            case OpCode::LE:
+            case OpCode::GT:
+            case OpCode::GE: {
+                const StackValue r_value = m_stack.pop(); // TOP
+                const StackValue l_value = m_stack.pop(); // Below TOP
+
+                bool result = false;
+                if (ins.op == OpCode::EQ || ins.op == OpCode::NE) {
+                    const bool bothStrings = std::holds_alternative<std::string>(l_value) &&
+                                             std::holds_alternative<std::string>(r_value);
+                    if (bothStrings) {
+                        const bool equal = std::get<std::string>(l_value) == std::get<std::string>(r_value);
+                        result = (ins.op == OpCode::EQ) ? equal : !equal;
+                    }
+                    else if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
+                        const bool equal = Utils::toDouble(l_value) == Utils::toDouble(r_value);
+                        result = (ins.op == OpCode::EQ) ? equal : !equal;
+                    }
+                    else {
+                        throw fail(std::string("[VM]: Mismatched types for '") + toString(ins.op) +
+                                   "' operation");
+                    }
+                }
+                else if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
+                    const double l = Utils::toDouble(l_value);
+                    const double r = Utils::toDouble(r_value);
+                    switch (ins.op) {
+                        case OpCode::LT: result = l < r; break;
+                        case OpCode::LE: result = l <= r; break;
+                        case OpCode::GT: result = l > r; break;
+                        default:         result = l >= r; break;
+                    }
+                }
+                else {
+                    throw fail(std::string("[VM]: Mismatched types for '") + toString(ins.op) +
+                               "' operation");
+                }
+
+                m_stack.push(result ? 1 : 0);
                 advanceIP();
                 break;
             }
@@ -338,6 +445,28 @@ void VM::run() {
                 break;
             }
             // ---------------------- Words ----------------------
+            case OpCode::JUMP: {
+                m_ip += static_cast<std::size_t>(ins.argInt);
+                break;
+            }
+            case OpCode::JUMP_IF_FALSE:
+            case OpCode::JUMP_IF_FALSE_WHILE: {
+                // The condition is consumed, like the interpreter's `if`. The
+                // two tests differ only in what a missing condition is called,
+                // which is how the interpreter names them too.
+                if (m_stack.empty()) {
+                    throw fail(ins.op == OpCode::JUMP_IF_FALSE_WHILE
+                                   ? "[VM]: WHILE condition stack underflow"
+                                   : "[VM]: Stack underflow: IF condition");
+                }
+                const bool taken = isTruly(m_stack.pop());
+                if (taken) {
+                    advanceIP();
+                } else {
+                    m_ip += static_cast<std::size_t>(ins.argInt);
+                }
+                break;
+            }
             case OpCode::JUMP_FORWARD: {
                 // A definition is skipped when the program reaches it.
                 m_ip += static_cast<std::size_t>(ins.argInt);

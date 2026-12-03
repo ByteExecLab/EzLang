@@ -26,6 +26,9 @@ enum class OpCode {
     DIV,
     MOD,
 
+    // Stack shuffling, spelled the same as the interpreter's words.
+    DUP, SWAP, DROP, OVER, TUCK, NIP,
+
     // Print
     PRINT,
 
@@ -47,6 +50,14 @@ enum class OpCode {
     // The `word name arity` header of a definition: declares nothing at run
     // time, but keeps the arity check and the name in one place.
     WORD_DEF,
+
+    // A loop's condition test: the same as JUMP_IF_FALSE, but a failure to find
+    // a condition names the loop, as the interpreter's message does.
+    JUMP_IF_FALSE_WHILE,
+
+    // Comparison: pops two, pushes 1 or 0. The interpreter pushes an int too,
+    // so a condition can be read by either engine's `isTruly`.
+    EQ, NE, LT, LE, GT, GE,
 
     // Locals: `let` binds, `set` rebinds an existing local.
     //
@@ -134,9 +145,22 @@ inline const char* toString(OpCode op) {
         case OpCode::MUL:           return "MUL";
         case OpCode::DIV:           return "DIV";
         case OpCode::MOD:           return "MOD";
+        case OpCode::EQ:            return "EQ";
+        case OpCode::NE:            return "NE";
+        case OpCode::LT:            return "LT";
+        case OpCode::LE:            return "LE";
+        case OpCode::GT:            return "GT";
+        case OpCode::GE:            return "GE";
+        case OpCode::DUP:           return "DUP";
+        case OpCode::SWAP:          return "SWAP";
+        case OpCode::DROP:          return "DROP";
+        case OpCode::OVER:          return "OVER";
+        case OpCode::TUCK:          return "TUCK";
+        case OpCode::NIP:           return "NIP";
         case OpCode::PRINT:         return "PRINT";
         case OpCode::JUMP:          return "JUMP";
         case OpCode::JUMP_IF_FALSE: return "JUMP_IF_FALSE";
+        case OpCode::JUMP_IF_FALSE_WHILE: return "JUMP_IF_FALSE_WHILE";
         case OpCode::CALL:          return "CALL";
         case OpCode::RET:           return "RET";
         case OpCode::JUMP_FORWARD:  return "JUMP_FORWARD";

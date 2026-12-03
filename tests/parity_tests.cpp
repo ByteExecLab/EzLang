@@ -181,25 +181,23 @@ namespace {
      */
     const std::map<std::string, std::string>& knownVmGaps() {
         static const std::map<std::string, std::string> gaps = {
-            {"block_scope.ez", "compile"},
+            // A block gets a frame of its own in the interpreter, so a `let`
+            // inside a loop body starts fresh each time round; the VM has one
+            // frame per call, so the second iteration rebinds.
+            {"block_scope.ez", "behaviour"},
             {"collections.ez", "compile"},
             {"empty_literals.ez", "compile"},
-            {"if_basic.ez", "compile"},
-            {"if_else_nested.ez", "compile"},
             // A word defined inside a call is lexical there; the VM still
             // registers every definition as module-wide, so `greet` stays the
             // nested one after the call returns.
             {"lexical_words.ez", "behaviour"},
             {"include_once.ez", "behaviour"},
             {"module_environments.ez", "behaviour"},
-            {"negatives_compare.ez", "compile"},
             {"return_classify.ez", "compile"},
             {"string_escapes.ez", "behaviour"},
             {"table_basic.ez", "compile"},
             {"table_helpers.ez", "compile"},
             {"table_reference.ez", "compile"},
-            {"while_basic.ez", "compile"},
-            {"while_break.ez", "compile"},
         };
         return gaps;
     }
@@ -307,9 +305,9 @@ namespace {
             std::string expected;
         };
 
-        // Top-level statements only: the VM cannot compile a `word` yet, and
-        // `let` at the top level binds into the program's own frame, which is
-        // the same scope a call's frame is for these rules.
+        // Top-level statements only: `let` at the top level binds into the
+        // program's own frame, which is the same scope a call's frame is for
+        // these rules.
         const std::vector<Case> cases = {
             {"let twice in one call",
              "1 let x\n2 let x\n",
@@ -332,6 +330,51 @@ namespace {
             {"write a global nothing defined",
              "5 ! nope\n",
              "Undefined variable"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(!interpreted.ok, testCase.name + ": the interpreter should refuse this");
+            check(!vm.ok, testCase.name + ": the VM should refuse this too");
+            check(interpreted.message.find(testCase.expected) != std::string::npos,
+                  testCase.name + ": the interpreter's message should say '" + testCase.expected +
+                      "', was '" + interpreted.message + "'");
+            check(vm.message.find(testCase.expected) != std::string::npos,
+                  testCase.name + ": the VM's message should say '" + testCase.expected +
+                      "', was '" + vm.message + "'");
+        }
+    }
+
+    /**
+     * Both engines refuse the same control-flow mistakes, with the same words.
+     *
+     * The VM compiles `if`, `while`, `break` and `continue` to jumps, so these
+     * are the cases where the two engines could quietly drift apart: the
+     * interpreter throws at run time and the VM at compile time, but a program
+     * that is wrong must be refused by both and told why in the same words.
+     */
+    void bothEnginesRefuseTheSameControlFlowMistakes() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"if with an empty stack",
+             "if\n  1 print\nendif\n",
+             "Stack underflow: IF condition"},
+            {"while with an empty stack",
+             "while do\n  1 print\nend\n",
+             "WHILE condition stack underflow"},
+            {"break outside a loop",
+             "break\n",
+             "used outside of the loop"},
+            {"continue outside a loop",
+             "continue\n",
+             "used outside of the loop"},
         };
 
         for (const auto& testCase : cases) {
@@ -390,6 +433,7 @@ int main() {
 
     theInterpreterAndTheVmAgreeOnEveryScript();
     bothEnginesRefuseTheSameVariableMistakes();
+    bothEnginesRefuseTheSameControlFlowMistakes();
     everyRecordedGapStillFailsTheWayItIsRecorded();
 
     std::cout << (failures == 0 ? "  ok   " : "  FAIL ") << (checks - failures) << "/" << checks

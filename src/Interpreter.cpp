@@ -855,6 +855,10 @@ void Interpreter::executeTrace() {
 
 void Interpreter::executeContinue() {
     consume(TokenType::CONTINUE, "[ERROR]: Expected CONTINUE");
+
+    // Without this, `continue` at the top level was accepted and silently did
+    // nothing: the signal has to reach `execute()` for it to be refused.
+    m_controlSignal = ControlSignal::Continue;
 }
 
 void Interpreter::executeOver() {
@@ -2847,7 +2851,7 @@ void Interpreter::execute() {
                 // At the top level, these are illegal
                 std::string msg;
                 if (signal == ControlSignal::Continue) msg = "[ERROR]: 'continue' used outside of the loop";
-                else if (signal == ControlSignal::Break) msg = "[ERROR]: 'break' used outside of the loop]";
+                else if (signal == ControlSignal::Break) msg = "[ERROR]: 'break' used outside of the loop";
                 else msg = "[ERROR]: 'return' used outside of a word";
 
                 throw std::runtime_error(msg);
