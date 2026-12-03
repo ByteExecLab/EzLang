@@ -35,6 +35,17 @@ namespace ezcli {
         std::string message;
     };
 
+    /**
+     * The absolute path an import path names, resolved against the importing
+     * module's directory.
+     *
+     * Path arithmetic only: it reads nothing. The CLI uses it to find the file
+     * a `#"..."` directive names, so `#"../std/std_math.ez"` means what it says
+     * and a file's imports do not depend on the current directory. A host with
+     * its own module store does not need it.
+     */
+    std::string resolveImportPath(const std::string& fromModule, const std::string& importPath);
+
     /** Parses argv (excluding argv[0]). */
     ParseResult parseArgs(int argc, char** argv);
 

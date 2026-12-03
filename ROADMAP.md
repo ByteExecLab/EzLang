@@ -11,7 +11,7 @@
 - [x] Text I/O crosses the boundary through `EzHostIo` (`write`, `readLine`, `isInteractive`). With no sink installed the engine is silent, so an embedded plugin cannot print over the host's console.
 - [x] Replace all `std::exit` paths in parsing/loading/runtime with structured error returns or exceptions caught at the engine boundary.
 - [x] Introduce a single host-facing error type with: phase, message, module, line, column, optional snippet, and word call trace.
-- [x] Make source loading/import resolution host-provided by interface, with the current filesystem include loader retained only for the CLI.
+- [x] Make source loading/import resolution host-provided by interface, with the current filesystem include loader retained only for the CLI. `ezlang_core` contains no file I/O and does not include `<filesystem>`: the root module's source comes from the host, every import goes to `EzImportResolver`, and path resolution (`ezcli::resolveImportPath`) plus reading (`loadSourceFile`) live in `EzCli.cpp`.
 
 - [x] Structured error returns instead of exit paths. Nothing in the engine calls `std::exit`/`abort` or prints an error. Failures below the token cursor (stack, native words, table helpers) throw `EzRuntimeFailure`; the interpreter turns it into an `EzException` with module/line/column/snippet at its first boundary, and `validateBlocks` throws a positioned `Parse` error directly instead of the engine scraping the message. The VM and the bytecode compiler are wrapped too, so `runVm` has the same contract as the interpreter path. `tests/error_tests.cpp` pins every phase through both the throwing and protected entry points.
 

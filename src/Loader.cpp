@@ -1,6 +1,5 @@
 #include "Loader.h"
 
-#include <filesystem>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -250,7 +249,3 @@ std::string expandIncludes(const EzLoadedModule& root, const EzImportResolver& r
     return output.str();
 }
 
-std::string resolveImportPath(const std::string& fromModule, const std::string& importPath) {
-    const auto baseDir = std::filesystem::path(fromModule).parent_path();
-    return std::filesystem::absolute(baseDir / importPath).lexically_normal().string();
-}

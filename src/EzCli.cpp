@@ -44,15 +44,6 @@ namespace {
         };
     }
 
-    /**
-     * Resolves an import the way a command-line compiler does: relative to the
-     * importing file's own directory, so `#"../std/std_math.ez"` means what it
-     * says and a file's imports do not depend on the current directory.
-     */
-    EzLoadedModule resolveSourceImport(const std::string& fromModule, const std::string& importPath) {
-        return loadSourceFile(resolveImportPath(fromModule, importPath));
-    }
-
     const char* phaseToString(const EzErrorPhase phase) {
         switch (phase) {
             case EzErrorPhase::Load:     return "load";
@@ -144,6 +135,23 @@ namespace {
 }
 
 namespace ezcli {
+    std::string resolveImportPath(const std::string& fromModule, const std::string& importPath) {
+        const auto baseDir = std::filesystem::path(fromModule).parent_path();
+        return std::filesystem::absolute(baseDir / importPath).lexically_normal().string();
+    }
+
+    namespace {
+        /**
+         * Resolves an import the way a command-line compiler does: relative to
+         * the importing file's own directory, so `#"../std/std_math.ez"` means
+         * what it says and a file's imports do not depend on the current
+         * directory.
+         */
+        EzLoadedModule resolveSourceImport(const std::string& fromModule, const std::string& importPath) {
+            return loadSourceFile(resolveImportPath(fromModule, importPath));
+        }
+    }
+
     ParseResult parseArgs(const int argc, char** argv) {
         ParseResult result;
 

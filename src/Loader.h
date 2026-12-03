@@ -5,7 +5,6 @@
 #ifndef EZLANG_LOADER_H
 #define EZLANG_LOADER_H
 #include <cstddef>
-#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
@@ -64,15 +63,5 @@ EzModuleGraph resolveModuleGraph(const EzLoadedModule& root, const EzImportResol
  * order while emitting each module body at most once.
  */
 std::string expandIncludes(const EzLoadedModule& root, const EzImportResolver& resolver);
-
-/**
- * The absolute path an import path names, resolved against the importing
- * module's directory.
- *
- * A convenience for a host whose modules are files: it still has to read the
- * file itself. The engine never opens anything, so a host can serve imports
- * from memory, a bundle, a sandbox or the network instead.
- */
-std::string resolveImportPath(const std::string& fromModule, const std::string& importPath);
 
 #endif //EZLANG_LOADER_H

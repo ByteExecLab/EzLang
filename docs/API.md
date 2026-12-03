@@ -1026,12 +1026,10 @@ struct EzModuleGraph {
 EzModuleGraph resolveModuleGraph(const EzLoadedModule& root, const EzImportResolver& resolver);
 
 std::string expandIncludes(const EzLoadedModule& root, const EzImportResolver& resolver);
-
-/// The absolute path an import names, resolved against the importing module's
-/// directory. A convenience for a host whose modules are files; it reads
-/// nothing, so the host still supplies the source.
-std::string resolveImportPath(const std::string& fromModule, const std::string& importPath);
 ```
+
+Nothing in this layer touches the filesystem: it works on source text the
+resolver returns.
 
 **The host supplies every module, the root included.** The engine has no file
 access of its own: `EzEngine::compile(source, name)` takes source text the host
@@ -1057,10 +1055,13 @@ EzEngine engine(config);
 EzRuntime runtime = engine.createRuntime(engine.compile(source, "script.ez"));
 ```
 
-The bundled command-line front end is itself such a host: `ezlang` reads files
-with `std::ifstream` in `EzCli.cpp` and resolves imports with
-`resolveImportPath`, which is the only place in the project that decides what a
-path means.
+The bundled command-line front end is itself such a host, and it owns every
+filesystem decision: `ezcli::resolveImportPath` turns an import path into an
+absolute path against the importing file's directory, and `loadSourceFile`
+reads it. Both live in `EzCli.cpp`, which is the only place in the project that
+decides what a path means — `ezlang_core` does not include `<filesystem>` at
+all, so an embedder that serves modules from memory, a bundle or a sandbox
+links no filesystem code it does not use.
 
 Rules:
 

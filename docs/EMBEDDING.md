@@ -145,7 +145,7 @@ EzRuntime runtime = engine.createRuntime(program, EzRuntimeLimits{
 
 Instruction and allocation counters reset before each initialize/call cycle. Cancellation is cooperative: the callback is polled between instructions, so the host can connect it to an atomic stop flag or another application cancellation mechanism.
 
-Resource limits do not automatically restrict host functions. Expose only the natives and userdata operations the script should be allowed to use. EzLang's embedded resolver performs no implicit disk access; filesystem resolution is installed explicitly by the CLI.
+Resource limits do not automatically restrict host functions. Expose only the natives and userdata operations the script should be allowed to use. EzLang's embedded resolver performs no implicit disk access, and `ezlang_core` includes no `<filesystem>` at all; filesystem resolution is installed explicitly by the CLI.
 
 ## 6. Environments and sharing
 
