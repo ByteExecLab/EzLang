@@ -73,6 +73,36 @@ if (!init.ok) {
 auto result = runtime.pcallWord("add-score", {StackValue{5}});
 ```
 
+`pcallWord` is the public way to call a word by name. It works before
+`initialize()` as well as after it, and every form has a throwing twin:
+
+| | protected (error as data) | throwing |
+|---|---|---|
+| the word in the root module | `pcallWord(name, args)` | `callWord(name, args)` |
+| a word in a named module | `pcallWordInModule(module, name, args)` | `callWordInModule(...)` |
+| the whole program | `pcallRun()` | `initialize()` |
+
+What a host can rely on:
+
+- **arguments go on the stack left to right, results come back in order.** A
+  word's arity is checked, and too few arguments is a structured error naming
+  the arity, not a crash
+- **surplus values come back.** A word with arity 1 called with two arguments
+  runs, and the result holds the leftover value first and the word's own result
+  last — nothing is silently trimmed. Leave the stack empty before a call if you
+  want exactly the word's results
+- **values cross by reference.** A table you build with `std::make_shared<EzTable>`
+  and pass in is the table the script sees, so a `table-set` in the script is
+  visible on your side, and the table the script returns is your own pointer
+- **a failure names the word and module, and no line.** A host call has no
+  source position, so it must not borrow the last token the script ran: `line`
+  and `column` are 0 and the snippet is empty, while the trace holds the word
+  you entered. A failure inside a word you called from script code still points
+  at that script's call site
+- **the runtime is reusable.** After a failed call the stack and the frame stack
+  are where they were, and the next call behaves as if the failure never
+  happened
+
 `pcallRun()` is the shorter form when the host just wants to run the program:
 `engine.createRuntime(program).pcallRun(hostIo)` installs the sink, runs the
 top-level code, and returns the error as data instead of throwing.

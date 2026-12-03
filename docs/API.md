@@ -1109,6 +1109,16 @@ Visibility rules:
 - every module has a separate `EzEnvironment` chained to the shared host/root environment
 - lookup starts with local frame bindings, then the current module's own bindings, then the host environment, then visible imports
 
+Host-initiated calls (`pcallWord`, `callWord`, and their module forms):
+
+- callable before and after `initialize()`
+- arguments are pushed left to right and every value left on the stack comes
+  back, in order: a surplus argument returns ahead of the word's own result
+- tables cross by reference in both directions
+- a failure reports the word's module with `line`/`column` 0 and no snippet,
+  never the last token the program ran; the trace names the word entered
+- a failed call leaves the value stack and the frame stack where they were
+
 Call frames:
 
 - every word call runs in a frame of its own; `let`/`set` bind into the frame

@@ -558,6 +558,147 @@ end
                 "the failure should say the local is not defined, got '" + result.error->message + "'");
     }
 
+    void aHostCallIsAPublicEntrypoint() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word add 2
+    +
+end
+)", "call_public.ez");
+
+        EzRuntime runtime = engine.createRuntime(program);
+
+        // Callable before initialize: a host that has already run the script
+        // once (or never needs the top level) is not forced through it again.
+        const auto early = runtime.pcallWord("add", {StackValue{1}, StackValue{2}});
+        requireOk(early, "a word should be callable before initialize");
+        require(requireInt(early.values.at(0), "early add") == 3, "early add should be 3");
+
+        requireOk(runtime.pcallInitialize(), "call_public initialize");
+        require(runtime.isInitialized(), "the runtime should report itself initialized");
+
+        // Both forms work after initialize, and they agree.
+        const auto thrown = runtime.callWord("add", {StackValue{4}, StackValue{5}});
+        require(thrown.size() == 1, "callWord should return one value");
+        require(requireInt(thrown.at(0), "callWord add") == 9, "callWord add should be 9");
+
+        const auto protected_ = runtime.pcallWord("add", {StackValue{4}, StackValue{5}});
+        requireOk(protected_, "pcallWord add");
+        require(requireInt(protected_.values.at(0), "pcallWord add") == 9, "pcallWord add should be 9");
+
+        require(runtime.hasWord("add"), "hasWord should find a declared word");
+        require(!runtime.hasWord("not-a-word"), "hasWord should not invent words");
+    }
+
+    void aHostCallReportsAnArityMismatchInsteadOfSilentlyLeakingArguments() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word one-arg 1
+    drop
+    42
+end
+)", "call_arity.ez");
+
+        EzRuntime runtime = engine.createRuntime(program);
+        requireOk(runtime.pcallInitialize(), "call_arity initialize");
+
+        // Too few arguments is a structured failure, not a crash.
+        const auto tooFew = runtime.pcallWord("one-arg");
+        require(!tooFew.ok, "too few arguments should fail");
+        require(tooFew.error.has_value(), "the failure should carry an error");
+        require(tooFew.error->message.find("expects 1 argument") != std::string::npos,
+                "the failure should name the arity, got '" + tooFew.error->message + "'");
+
+        // Too many is what a host passing an extra value gets: the word runs,
+        // and the surplus stays on the stack, which is what makes the result
+        // predictable rather than silently trimmed.
+        const auto tooMany = runtime.pcallWord("one-arg", {StackValue{7}, StackValue{8}});
+        requireOk(tooMany, "too many arguments should still run the word");
+        require(tooMany.values.size() == 2,
+                "the surplus argument should come back with the result, got " +
+                std::to_string(tooMany.values.size()) + " values");
+        require(requireInt(tooMany.values.at(0), "surplus") == 7, "the surplus value should come back first");
+        require(requireInt(tooMany.values.at(1), "result") == 42, "the word's result should come back last");
+    }
+
+    void aHostCallTakesAndReturnsTablesByReference() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word first-of 1
+    dup 0 table-get
+end
+word my-boom 0
+    "text" 1 +
+end
+word grow 1
+    let t
+    t 99 3 table-set
+    t
+end
+)", "call_tables.ez");
+
+        EzRuntime runtime = engine.createRuntime(program);
+        requireOk(runtime.pcallInitialize(), "call_tables initialize");
+
+        auto table = std::make_shared<EzTable>(std::vector<StackValue>{
+            StackValue{11}, StackValue{22}, StackValue{33}
+        });
+
+        const auto first = runtime.pcallWord("first-of", {StackValue{table}});
+        requireOk(first, "first-of");
+        require(first.values.size() == 2,
+                "first-of should return the table and the entry, got " + std::to_string(first.values.size()));
+        require(std::holds_alternative<int>(first.values.at(1)) &&
+                std::get<int>(first.values.at(1)) == 11,
+                "the host's table should reach the script, entry 0 is 11");
+
+        // A table the script returns is the same table, not a copy: mutations
+        // are visible to the host that made it.
+        // The word leaves its argument on the stack and returns it again, so
+        // the host gets the same table twice — and it is the host's table, not
+        // a copy, so the script's `table-set` is visible on the host's side.
+        const auto grown = runtime.pcallWord("grow", {StackValue{table}});
+        requireOk(grown, "grow");
+        require(grown.values.size() == 2,
+                "grow should return the table and its argument, got " + std::to_string(grown.values.size()));
+        require(requireTable(grown.values.at(0), "grow").get() == table.get(),
+                "the returned table should be the host's own table");
+        require(requireTable(grown.values.at(1), "grow").get() == table.get(),
+                "the argument should come back as the host's own table");
+        require(table->entries.size() == 4, "the script's table-set should be visible to the host");
+    }
+
+    void aHostCallFailurePointsAtTheWordNotAtTheLastTokenRun() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+1 2 + print
+word boom 0
+    "text" 1 +
+end
+)", "call_position.ez");
+
+        EzRuntime runtime = engine.createRuntime(program);
+        requireOk(runtime.pcallInitialize(), "call_position initialize");
+
+        // The last token the program ran is the `print` on line 2. A host call
+        // has no source position, so the failure must not borrow that one.
+        const auto failed = runtime.pcallWord("my-boom");
+        require(!failed.ok, "my-boom should fail");
+        require(failed.error.has_value(), "the failure should carry an error");
+        require(failed.error->line == 0,
+                "a host call has no line, expected 0, got " + std::to_string(failed.error->line));
+        require(failed.error->module == "call_position.ez",
+                "the failure should name the module it happened in, got '" + failed.error->module + "'");
+        require(failed.error->trace.size() == 1, "the trace should hold the host's own call");
+        require(failed.error->trace.at(0).word == "my-boom", "the trace should name the word the host entered");
+
+        // The runtime is still usable afterwards, with the stack where it was.
+        const auto again = runtime.pcallWord("my-boom");
+        require(!again.ok, "my-boom should fail the same way a second time");
+        require(again.error.has_value() && again.error->line == 0,
+                "a repeated failure should also have no line");
+    }
+
     void pcallInitializeIsIdempotent() {
         EzEngine engine;
         const auto program = engine.compile(R"(
@@ -1692,6 +1833,10 @@ int main() {
         {"pcallWordReportsUnknownWordAndModule", pcallWordReportsUnknownWordAndModule},
         {"pcallWordCarriesLocationAndSnippet", pcallWordCarriesLocationAndSnippet},
         {"pcallInitializeIsIdempotent", pcallInitializeIsIdempotent},
+        {"aHostCallIsAPublicEntrypoint", aHostCallIsAPublicEntrypoint},
+        {"aHostCallReportsAnArityMismatchInsteadOfSilentlyLeakingArguments", aHostCallReportsAnArityMismatchInsteadOfSilentlyLeakingArguments},
+        {"aHostCallTakesAndReturnsTablesByReference", aHostCallTakesAndReturnsTablesByReference},
+        {"aHostCallFailurePointsAtTheWordNotAtTheLastTokenRun", aHostCallFailurePointsAtTheWordNotAtTheLastTokenRun},
         {"letBindsIntoTheCallAndNowhereElse", letBindsIntoTheCallAndNowhereElse},
         {"letNeverWritesAGlobal", letNeverWritesAGlobal},
         {"aSecondLetInTheSameFrameIsAnError", aSecondLetInTheSameFrameIsAnError},

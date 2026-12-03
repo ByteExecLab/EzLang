@@ -28,7 +28,7 @@ Open in M1:
 ### M2. Proper Runtime Semantics
 - [x] Real call frames for words in [`/D:/projects/tryit/ezlang/src/Interpreter.cpp`](D:/projects/tryit/ezlang/src/Interpreter.cpp): each word call gets an isolated frame that records its word and call site, `if`/`while` bodies get a block frame chained to the call they run in, and `let`/`set` semantics are explicit — `let` binds into one frame and refuses a rebind, `set` changes a local it can see and never falls back to a global.
 - [x] Variable lookup precedence for v1: the current call's locals (innermost block outward), then a word, then globals/imports by the module rules. Globals keep explicit syntax: `@name` reads, `value ! name` writes, so a local and a global of the same name never conflict.
-- Add a real public “call word” entrypoint so hosts can invoke named script functions directly instead of only running whole files.
+- [x] Public "call word" entrypoint for hosts: `pcallWord` / `callWord` (and the module forms) work before and after `initialize()`, check arity, return every value left on the stack in order, pass tables by reference, and report a failure against the word's module with no borrowed line or column. Pinned by four runtime tests and documented in `docs/EMBEDDING.md`.
 - Keep current language surface mostly stable; do not add major new syntax until frame/local semantics are correct.
 
 ### M3. Embedding API v1

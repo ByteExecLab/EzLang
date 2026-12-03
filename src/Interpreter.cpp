@@ -1675,6 +1675,19 @@ std::vector<StackValue> Interpreter::callWordImpl(const std::string& name, const
         }
     };
 
+    // A host call has no source position. Left alone, a failure would be
+    // reported against the last token the program ran, which is a place in the
+    // script that has nothing to do with this call. Point every failure of this
+    // call at the word it enters instead: module named, no line or column.
+    const auto previousReportLocation = m_reportLocation;
+    m_reportLocation = EzError{.module = m_rootModuleName.empty() ? m_moduleName : m_rootModuleName};
+
+    struct RestoreReportLocation {
+        Interpreter& interpreter;
+        std::optional<EzError> previous;
+        ~RestoreReportLocation() { interpreter.m_reportLocation = previous; }
+    } restoreReportLocation{*this, previousReportLocation};
+
     for (const auto& arg : args) {
         m_stack.push(arg);
     }
@@ -2853,19 +2866,21 @@ EzException Interpreter::makeRuntimeException(const std::string& message) {
         location = locationAt(reportPos);
     }
 
-    // A failure with no position of its own still belongs somewhere: point at
-    // the last token the program ran, so a host always gets a line and column
-    // for a top-level failure.
-    if (location.line == 0 && !m_tokens.empty()) {
-        location = locationAt(m_tokens.size() - 1);
-    }
-
     // A word being called reports against its invocation, not against whatever
     // its body happens to be executing (a host function raises from inside).
     // The whole position travels, module included: an included module's call
     // site must not be reported against the module that was running.
     if (m_reportLocation) {
         location = *m_reportLocation;
+    }
+
+    // A failure with no position of its own still belongs somewhere: point at
+    // the last token the program ran, so a host always gets a line and column
+    // for a top-level failure. Unless the caller said where it belongs: a host
+    // call names its word and module and has no line to point at, so that
+    // location stands as it is.
+    if (location.line == 0 && !m_reportLocation && !m_tokens.empty()) {
+        location = locationAt(m_tokens.size() - 1);
     }
 
     // A position with no module is one taken from a token that did not carry
