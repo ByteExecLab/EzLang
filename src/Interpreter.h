@@ -269,7 +269,7 @@ public:
      */
     class CallScope {
     public:
-        CallScope(Interpreter& interpreter, const std::string& word, const EzSourceLocation& site);
+        CallScope(Interpreter& interpreter, const std::string& word, const EzError& site);
         ~CallScope();
         CallScope(const CallScope&) = delete;
         CallScope& operator=(const CallScope&) = delete;
@@ -280,9 +280,13 @@ public:
     };
 
     /**
-     * Where the token at `pos` (default: the current one) lives.
+     * Where the token at `pos` lives, as an error position.
+     *
+     * The module, line and column come back on an `EzError` with only its
+     * position filled in, so a call site is described by the same type a
+     * failure is.
      */
-    [[nodiscard]] EzSourceLocation locationAt(size_t pos) const;
+    [[nodiscard]] EzError locationAt(size_t pos) const;
 
     /**
      * The word call stack, innermost first, as it goes into an `EzError`.
@@ -307,13 +311,13 @@ public:
      * Used when the failing token is not the one the interpreter is looking
      * at, for example the token that invoked the word that failed.
      */
-    EzException makeRuntimeException(const std::string& message, const EzSourceLocation& location);
+    EzException makeRuntimeException(const std::string& message, const EzError& location);
 
     /**
      * The source line and caret marker for a position, empty when there is no
      * source to show.
      */
-    [[nodiscard]] std::string snippetAt(const EzSourceLocation& location) const;
+    [[nodiscard]] std::string snippetAt(const EzError& location) const;
 
     bool hasWord(const std::string& name) const;
     std::vector<StackValue> callWord(const std::string& name, const std::vector<StackValue>& args = {});
@@ -2250,7 +2254,7 @@ private:
      * Where failures raised while a word runs should be reported, when that is
      * not the token the interpreter is currently looking at.
      */
-    std::optional<EzSourceLocation> m_reportLocation;
+    std::optional<EzError> m_reportLocation;
 
     std::unordered_map<std::string, NativeWord> m_nativeWords;
     size_t m_instructionBudget = std::numeric_limits<size_t>::max();

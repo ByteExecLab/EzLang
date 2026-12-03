@@ -11,25 +11,29 @@ void VM::advanceIP() {
     ++m_ip;
 }
 
-EzSourceLocation VM::locationAt(const std::size_t ip) const {
+EzError VM::locationAt(const std::size_t ip) const {
     if (ip >= m_program.tokenIndex.size()) {
-        return EzSourceLocation{m_moduleName, 0, 0};
+        return EzError{.module = m_moduleName};
     }
 
     const std::size_t tokenIndex = m_program.tokenIndex[ip];
     if (tokenIndex >= m_program.tokens.size()) {
-        return EzSourceLocation{m_moduleName, 0, 0};
+        return EzError{.module = m_moduleName};
     }
 
     const Token& token = m_program.tokens[tokenIndex];
-    return EzSourceLocation{token.module.empty() ? m_moduleName : token.module, token.line, token.column};
+    return EzError{
+        .module = token.module.empty() ? m_moduleName : token.module,
+        .line = token.line,
+        .column = token.column
+    };
 }
 
 EzException VM::fail(const std::string& message) const {
     // Operands are popped before the check in most opcodes, so the current
     // instruction is the one to report; fall back to the previous one only
     // when it has no token of its own.
-    EzSourceLocation location = locationAt(m_ip);
+    EzError location = locationAt(m_ip);
 
     if (location.line == 0 && m_ip > 0) {
         location = locationAt(m_ip - 1);
@@ -38,8 +42,11 @@ EzException VM::fail(const std::string& message) const {
     return EzException(EzError{
         .phase = EzErrorPhase::Runtime,
         .message = message,
-        .location = std::move(location),
-        .snippet = {}
+        .module = std::move(location.module),
+        .line = location.line,
+        .column = location.column,
+        .snippet = {},
+        .trace = {}
     });
 }
 

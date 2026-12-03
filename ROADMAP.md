@@ -22,7 +22,7 @@
 - [x] `EzRuntime::pcallRun()`: the whole program with the error as data, plus an `EzHostIo` overload that installs the sink first. All protected entry points now share one `protect(...)` helper, so a non-`std::exception` from a host word is caught and wrapped rather than escaping, and a top-level failure with no position of its own is reported at the last token the program ran.
 
 Open in M1:
-- A word's runtime error is reported at its call site, not at the failing token inside its body. The exact token is on the trace's innermost frame, but the `location` field and snippet point at the caller. Deciding which one hosts should read first is still open.
+- A word's runtime error is reported at its call site, not at the failing token inside its body. The exact token is on the trace's innermost frame, and the error's own `line`/`column`/`snippet` are the same place, so a host reading either sees one position.
 - `Interpreter::printRuntimeErrorContext` still writes to `std::cerr` directly; it is not part of the script output path, but a host that wants its errors elsewhere has to re-render `EzError` itself.
 
 ### M2. Proper Runtime Semantics

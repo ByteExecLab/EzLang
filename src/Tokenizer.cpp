@@ -346,6 +346,13 @@ char Tokenizer::consume() {
     if (c == '\n' || c == '\r') {
         m_line++;
         m_column = 1;
+
+        // "\r\n" is one line break, not two: the "\n" that follows a "\r"
+        // ends the line the "\r" already ended. Without this, every token in
+        // a CRLF file lands on a line number of its own making.
+        if (c == '\r' && m_pos < m_source.size() && m_source.at(m_pos) == '\n') {
+            ++m_pos;
+        }
     } else {
         m_column++;
     }
@@ -383,7 +390,7 @@ std::string Tokenizer::buildErrorContext(const size_t line, const size_t column)
     throw EzException(EzError{
         .phase = EzErrorPhase::Tokenize,
         .message = message,
-        .location = EzSourceLocation{m_moduleName, line, column},
+        .module = m_moduleName, .line = line, .column = column,
         .snippet = buildErrorContext(line, column)
     });
 }

@@ -184,7 +184,7 @@ Current behavior:
 
 ## Errors
 
-Declared in [EzError.h](/EzError.h).
+Declared in [src/EzError.h](/src/EzError.h).
 
 ### `EzErrorPhase`
 
@@ -197,25 +197,41 @@ enum class EzErrorPhase {
 };
 ```
 
-### `EzSourceLocation`
-
-```cpp
-struct EzSourceLocation {
-    std::string module = "<unknown>";
-    size_t line = 0;
-    size_t column = 0;
-};
-```
-
 ### `EzError`
+
+The one host-facing error type. Everything a host needs to show a failure is a
+plain member, so reading an error never means chasing a nested struct:
 
 ```cpp
 struct EzError {
-    EzErrorPhase phase;
+    EzErrorPhase phase = EzErrorPhase::Runtime;
     std::string message;
-    EzSourceLocation location;
-    std::string snippet;
+    std::string module;     // always named: the module it happened in
+    size_t line = 0;        // 1-based; 0 when the failure has no position
+    size_t column = 0;
+    std::string snippet;    // the offending line with a caret under the column
+    std::vector<EzCallFrame> trace;  // words running, innermost first
+
+    [[nodiscard]] std::string position() const;  // "module:line:column"
+    [[nodiscard]] bool hasPosition() const;      // line != 0
 };
+```
+
+`module`, `line` and `column` are the module a failure happened in, not the
+program's root module: an error raised inside an included file names that
+file, and its snippet is cut from that file's source. `line` and `column` are
+both 0 only when the failure genuinely has no position — a runtime limit hit
+between instructions, a missing file, a word the host asked for that does not
+exist — and even then `module` is filled in.
+
+`position()` renders what a host would otherwise assemble by hand:
+
+```cpp
+auto result = runtime.pcallRun();
+if (!result.ok) {
+    std::cerr << result.error->message << " at " << result.error->position() << "\n";
+    std::cerr << result.error->snippet;
+}
 ```
 
 ### `EzException`
@@ -224,7 +240,7 @@ struct EzError {
 class EzException : public std::runtime_error {
 public:
     explicit EzException(EzError error);
-    [[nodiscard]] EzError error() const;
+    [[nodiscard]] const EzError& error() const;
 };
 ```
 
@@ -234,7 +250,7 @@ single word, when errors should come back as data instead of being thrown.
 
 ### `EzRuntimeFailure`
 
-Declared in [EzError.h](/EzError.h).
+Declared in [src/EzError.h](/src/EzError.h).
 
 ```cpp
 class EzRuntimeFailure : public std::runtime_error {
@@ -295,10 +311,11 @@ call, so the trace shows the script words that were running when the host
 failed. A host that throws its own `EzException` is passed through untouched,
 keeping its phase, position and snippet.
 
-A word's runtime error is reported at its call site: `location` and `snippet`
-point at the caller, and the failing token inside the body is the innermost
-trace frame. For a VM run, `location` is the token that produced the failing
-instruction.
+A word's runtime error is reported at its call site: `module`, `line`,
+`column` and `snippet` point at the caller, and the failing token inside the
+body is the innermost trace frame. The innermost frame and the error's own
+position are therefore the same place. For a VM run, the position is the token
+that produced the failing instruction.
 
 ### `EzRuntime::pcallRun()`
 
@@ -317,7 +334,7 @@ const EzCallResult result = engine.createRuntime(program).pcallRun(hostIo);
 
 if (!result.ok) {
     show(result.error->phase, result.error->message,
-         result.error->location, result.error->snippet, result.error->trace);
+         result.error->position(), result.error->snippet, result.error->trace);
 }
 ```
 

@@ -118,6 +118,17 @@ Interpreter::Interpreter(std::vector<Token> tokens,
     }
     ensureModule(m_moduleName, m_source);
 
+    // The module a token belongs to is its tokenizer's module, which is the
+    // root for a single-file program but the included module for a token that
+    // came from an import. Keep a source per module name so a snippet can be
+    // cut from the right text, and let an empty recorded source fall back to
+    // the text that module was actually built from.
+    for (const auto& [name, state] : m_modules) {
+        if (state && !state->source.empty()) {
+            m_moduleSources.insert_or_assign(name, state->source);
+        }
+    }
+
     for (const auto& link : visibility.imports) {
         const auto from = ensureModule(link.fromModule, {});
         const auto to = ensureModule(link.toModule, {});
@@ -621,7 +632,7 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
         throw EzException(EzError{
             .phase = EzErrorPhase::Parse,
             .message = msg,
-            .location = EzSourceLocation{tok.module.empty() ? "<unknown>" : tok.module, tok.line, tok.column},
+            .module = tok.module.empty() ? "<unknown>" : tok.module, .line = tok.line, .column = tok.column,
             .snippet = {}
         });
     };
@@ -713,11 +724,7 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
         throw EzException(EzError{
             .phase = EzErrorPhase::Parse,
             .message = "[ERROR]: Unclosed " + kindStr + " block",
-            .location = EzSourceLocation{
-                start.module.empty() ? "<unknown>" : start.module,
-                start.line,
-                start.column
-            },
+            .module = start.module.empty() ? "<unknown>" : start.module, .line = start.line, .column = start.column,
             .snippet = {}
         });
     }
@@ -1471,6 +1478,10 @@ void Interpreter::executeIdentifier() {
 
     // The cursor is still on the offending token here, so this position is
     // exact; record it for the caller the way a nested block failure would.
+    // This word is also the innermost call frame, recorded against the same
+    // token, so a host reading `error.line` and `error.trace[0]` sees one
+    // position instead of two.
+    const CallScope callScope(*this, name, locationAt(m_pos));
     m_errorPos = m_pos;
     throw std::runtime_error("[ERROR]: Unknown word '" + name + "'");
 }
@@ -1596,15 +1607,27 @@ std::vector<StackValue> Interpreter::callWordFrom(const std::string& moduleName,
                                                   const std::vector<StackValue>& args) {
     ModuleScope scope(*this, moduleName);
     if (moduleRuntime(moduleName) == nullptr) {
-        const CallScope callScope(*this, name, EzSourceLocation{moduleName, 0, 0});
+        const CallScope callScope(*this, name, EzError{.module = moduleName});
         throw makeRuntimeException("[ERROR]: Unknown module '" + moduleName + "'");
     }
 
     if (!m_nativeWords.contains(name) && !findVisibleWord(moduleName, name)) {
         // Rejected before `callWordImpl` records the call, so report it here to
         // keep the trace of a host-initiated failure.
-        const CallScope callScope(*this, name, EzSourceLocation{moduleName, 0, 0});
-        throw makeRuntimeException("[ERROR]: Unknown word '" + name + "'");
+        // A host-initiated call has no source position: name the module it
+        // was rejected in, and leave line and column at 0 rather than making
+        // up a position from the last token the program ran.
+        const CallScope callScope(*this, name, EzError{.module = moduleName});
+        m_errorPos = static_cast<size_t>(-1);
+        throw EzException(EzError{
+            .phase = EzErrorPhase::Runtime,
+            .message = "[ERROR]: Unknown word '" + name + "'",
+            .module = moduleName,
+            .line = 0,
+            .column = 0,
+            .snippet = {},
+            .trace = callTrace()
+        });
     }
 
     return callWordImpl(name, args);
@@ -1620,7 +1643,7 @@ std::vector<StackValue> Interpreter::callWordInModule(const std::string& moduleN
     if (!m_nativeWords.contains(name)) {
         const auto module = moduleRuntime(moduleName);
         if (!module || !module->words.contains(name)) {
-            const CallScope callScope(*this, name, EzSourceLocation{moduleName, 0, 0});
+            const CallScope callScope(*this, name, EzError{.module = moduleName});
             throw makeRuntimeException("[ERROR]: Unknown word '" + name + "' in module '" + moduleName + "'");
         }
     }
@@ -1651,8 +1674,8 @@ std::vector<StackValue> Interpreter::callWordImpl(const std::string& name, const
 
     // A host call has no invoking token, so it is recorded against the module
     // it enters: the trace still shows which word the host was running.
-    const CallScope callScope(*this, name, EzSourceLocation{
-        m_rootModuleName.empty() ? m_moduleName : m_rootModuleName, 0, 0
+    const CallScope callScope(*this, name, EzError{
+        .module = m_rootModuleName.empty() ? m_moduleName : m_rootModuleName
     });
 
     try {
@@ -2120,7 +2143,7 @@ ControlSignal Interpreter::invokeUserWord(const std::string& name, const WordDef
     // A failure this call raises itself points at the invoking token, so the
     // error and its trace agree. `m_errorPos` is left alone: it may be a
     // deliberate position recorded by the caller (an unbalanced `if`, say).
-    const auto invocationLocation = [&]() -> EzSourceLocation {
+    const auto invocationLocation = [&]() -> EzError {
         if (m_pos > 0) {
             return locationAt(m_pos - 1);
         }
@@ -2139,7 +2162,7 @@ ControlSignal Interpreter::invokeUserWord(const std::string& name, const WordDef
 
     struct RestoreReportLocation {
         Interpreter& interpreter;
-        std::optional<EzSourceLocation> previous;
+        std::optional<EzError> previous;
         ~RestoreReportLocation() { interpreter.m_reportLocation = previous; }
     } restoreReportLocation{*this, previousReportLocation};
 
@@ -2682,15 +2705,21 @@ std::string Interpreter::buildRuntimeErrorContext(const std::string& source, con
     size_t idx = 0;
     size_t currentLine = 1;
 
+    // Count line breaks exactly the way the tokenizer does, so a module read
+    // with CRLF endings still shows the line the token was reported on. A
+    // "\r\n" pair is one break, not two.
     while (currentLine < line && idx < source.size()) {
-        if (source[idx] == '\n') {
+        if (source[idx] == '\r' && idx + 1 < source.size() && source[idx + 1] == '\n') {
+            ++idx;
+        }
+        if (source[idx] == '\n' || source[idx] == '\r') {
             currentLine++;
         }
         idx++;
     }
 
     const size_t lineStart = idx;
-    while (idx < source.size() && source[idx] != '\n') {
+    while (idx < source.size() && source[idx] != '\n' && source[idx] != '\r') {
         idx++;
     }
     const size_t lineEnd = idx;
@@ -2714,12 +2743,10 @@ EzException Interpreter::makeRuntimeException(const std::string& message) {
         reportPos = m_errorPos;
     }
 
-    EzSourceLocation location{m_moduleName, 0, 0};
-    std::string snippet;
+    EzError location{.module = m_moduleName};
 
     if (reportPos < m_tokens.size()) {
         location = locationAt(reportPos);
-        snippet = snippetAt(location);
     }
 
     // A failure with no position of its own still belongs somewhere: point at
@@ -2727,40 +2754,53 @@ EzException Interpreter::makeRuntimeException(const std::string& message) {
     // for a top-level failure.
     if (location.line == 0 && !m_tokens.empty()) {
         location = locationAt(m_tokens.size() - 1);
-        snippet = snippetAt(location);
     }
 
     // A word being called reports against its invocation, not against whatever
     // its body happens to be executing (a host function raises from inside).
+    // The whole position travels, module included: an included module's call
+    // site must not be reported against the module that was running.
     if (m_reportLocation) {
         location = *m_reportLocation;
-        snippet = snippetAt(location);
+    }
+
+    // A position with no module is one taken from a token that did not carry
+    // its own, so it belongs to the module running right now.
+    if (location.module.empty()) {
+        location.module = m_moduleName;
     }
 
     m_errorPos = static_cast<size_t>(-1);
 
+    // Take the snippet before moving the module name out of `location`.
+    std::string snippet = snippetAt(location);
+
     return EzException(EzError{
         .phase = EzErrorPhase::Runtime,
         .message = message,
-        .location = std::move(location),
+        .module = std::move(location.module),
+        .line = location.line,
+        .column = location.column,
         .snippet = std::move(snippet),
         .trace = callTrace()
     });
 }
 
-EzException Interpreter::makeRuntimeException(const std::string& message, const EzSourceLocation& location) {
+EzException Interpreter::makeRuntimeException(const std::string& message, const EzError& location) {
     m_errorPos = static_cast<size_t>(-1);
 
     return EzException(EzError{
         .phase = EzErrorPhase::Runtime,
         .message = message,
-        .location = location,
+        .module = location.module.empty() ? m_moduleName : location.module,
+        .line = location.line,
+        .column = location.column,
         .snippet = snippetAt(location),
         .trace = callTrace()
     });
 }
 
-std::string Interpreter::snippetAt(const EzSourceLocation& location) const {
+std::string Interpreter::snippetAt(const EzError& location) const {
     if (location.line == 0) {
         return {};
     }
@@ -2769,16 +2809,28 @@ std::string Interpreter::snippetAt(const EzSourceLocation& location) const {
         return buildRuntimeErrorContext(moduleSource->second, location.line, location.column);
     }
 
+    // A module the compiler knew about but this interpreter was not handed a
+    // source for: ask the runtime module, which is built from the same text
+    // its tokens were tokenized from.
+    if (const auto module = m_modules.find(location.module); module != m_modules.end() && module->second &&
+        !module->second->source.empty()) {
+        return buildRuntimeErrorContext(module->second->source, location.line, location.column);
+    }
+
     return buildRuntimeErrorContext(location.line, location.column);
 }
 
-EzSourceLocation Interpreter::locationAt(const size_t pos) const {
+EzError Interpreter::locationAt(const size_t pos) const {
     if (pos >= m_tokens.size()) {
-        return EzSourceLocation{m_moduleName, 0, 0};
+        return EzError{.module = m_moduleName};
     }
 
     const Token& token = m_tokens[pos];
-    return EzSourceLocation{tokenModule(token, m_moduleName), token.line, token.column};
+    return EzError{
+        .module = tokenModule(token, m_moduleName),
+        .line = token.line,
+        .column = token.column
+    };
 }
 
 std::vector<EzCallFrame> Interpreter::callTrace() const {
@@ -2799,7 +2851,7 @@ std::vector<EzCallFrame> Interpreter::callTrace() const {
 
 Interpreter::CallScope::CallScope(Interpreter& interpreter,
                                   const std::string& word,
-                                  const EzSourceLocation& site)
+                                  const EzError& site)
     : m_interpreter(interpreter) {
     m_interpreter.m_callStack.push_back(CallSite{word, site.module, site.line, site.column});
 }

@@ -8,6 +8,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "EzEngine.h"
@@ -59,11 +60,11 @@ namespace {
 
     void requireLocation(const EzError& error, const std::string& module, const size_t line,
                          const std::string& context) {
-        require(error.location.module == module,
-                context + ": expected module '" + module + "', got '" + error.location.module + "'");
-        require(error.location.line == line,
+        require(error.module == module,
+                context + ": expected module '" + module + "', got '" + error.module + "'");
+        require(error.line == line,
                 context + ": expected line " + std::to_string(line) + ", got " +
-                std::to_string(error.location.line));
+                std::to_string(error.line));
     }
 
     // ---------------------------------------------------------------------
@@ -86,8 +87,8 @@ namespace {
             threw = true;
             require(e.error().phase == EzErrorPhase::Load,
                     std::string("expected a Load error, got ") + phaseName(e.error().phase));
-            require(e.error().location.module == "root.ez",
-                    "a load error should name the root module, got '" + e.error().location.module + "'");
+            require(e.error().module == "root.ez",
+                    "a load error should name the root module, got '" + e.error().module + "'");
         }
 
         require(threw, "a failing resolver should throw EzException");
@@ -99,7 +100,7 @@ namespace {
         require(error.phase == EzErrorPhase::Tokenize,
                 std::string("expected Tokenize, got ") + phaseName(error.phase));
         requireLocation(error, "lex.ez", 1, "unterminated string");
-        require(error.location.column != 0, "a tokenize error should carry a column");
+        require(error.column != 0, "a tokenize error should carry a column");
         require(!error.snippet.empty(), "a tokenize error should carry a source snippet");
     }
 
@@ -109,7 +110,7 @@ namespace {
         require(error.phase == EzErrorPhase::Parse,
                 std::string("expected Parse, got ") + phaseName(error.phase));
         requireLocation(error, "blocks.ez", 1, "unclosed if");
-        require(error.location.column == 3, "the unclosed block should point at its keyword");
+        require(error.column == 3, "the unclosed block should point at its keyword");
         require(error.message.find("Unclosed if") != std::string::npos,
                 "the message should say which block is unclosed, got '" + error.message + "'");
     }
@@ -120,7 +121,7 @@ namespace {
         require(error.phase == EzErrorPhase::Parse,
                 std::string("expected Parse, got ") + phaseName(error.phase));
         requireLocation(error, "stray.ez", 2, "stray endif");
-        require(error.location.column == 6, "the stray endif should point at the keyword");
+        require(error.column == 6, "the stray endif should point at the keyword");
     }
 
     void blockErrorsNameTheModuleThatContainsThem() {
@@ -158,8 +159,8 @@ namespace {
         const EzError& error = *result.error;
         require(error.phase == EzErrorPhase::Runtime,
                 std::string("expected Runtime, got ") + phaseName(error.phase));
-        require(error.location.module == "runtime.ez",
-                "a runtime error should name the module, got '" + error.location.module + "'");
+        require(error.module == "runtime.ez",
+                "a runtime error should name the module, got '" + error.module + "'");
         require(error.message.find("Stack::dup") != std::string::npos,
                 "the message should name the failing operation, got '" + error.message + "'");
     }
@@ -221,12 +222,12 @@ dup
         require(result.error.has_value(), "a failed run should carry an EzError");
         require(result.error->phase == EzErrorPhase::Runtime,
                 std::string("expected Runtime, got ") + phaseName(result.error->phase));
-        require(result.error->location.module == "run_fail.ez",
-                "the error should name the module, got '" + result.error->location.module + "'");
+        require(result.error->module == "run_fail.ez",
+                "the error should name the module, got '" + result.error->module + "'");
         // The raw string starts with a newline, so `dup` is the third line of
         // source: line 3, not 4.
-        require(result.error->location.line == 3,
-                "the error should be on line 3, got " + std::to_string(result.error->location.line));
+        require(result.error->line == 3,
+                "the error should be on line 3, got " + std::to_string(result.error->line));
         require(runtime.isInitialized() == false,
                 "a failed run should leave the runtime uninitialized");
     }
@@ -275,7 +276,7 @@ dup
         require(!viaInitialize.ok && !viaRun.ok, "both entry points should fail");
         require(viaInitialize.error->message == viaRun.error->message,
                 "both entry points should report the same message");
-        require(viaInitialize.error->location.line == viaRun.error->location.line,
+        require(viaInitialize.error->line == viaRun.error->line,
                 "both entry points should report the same line");
         require(viaInitialize.error->trace.size() == viaRun.error->trace.size(),
                 "both entry points should report the same trace");
@@ -296,6 +297,22 @@ dup
         require(!result.ok, "the program should have failed: " + moduleName);
         require(result.error.has_value(), "a failed call should carry an EzError");
         return *result.error;
+    }
+
+    /**
+     * Runs a program that fails inside a word, so the error carries a trace.
+     *
+     * A failure at the top level has no call to record: the trace describes
+     * the words that were running, and none were. A word called from the top
+     * level is the smallest program with a real one.
+     */
+    EzError requireRuntimeErrorInsideAWord(const std::string& moduleName) {
+        return requireRuntimeError(R"(
+word explode 0
+    dup
+end
+explode
+)", moduleName);
     }
 
     void runtimeErrorsCarryTheWordCallTrace() {
@@ -377,6 +394,129 @@ ok
     }
 
     // ---------------------------------------------------------------------
+    // One flat error type: phase, message, module, line, column, snippet,
+    // trace. A host reads these directly, never through a nested location.
+    // ---------------------------------------------------------------------
+
+    void everyPhaseFillsTheSameFlatFields() {
+        const EzError loadError = requireCompileError("# \"missing.ez\"\n", "flat_load.ez");
+        require(loadError.phase == EzErrorPhase::Load, "expected a Load error");
+        require(!loadError.module.empty(), "a load error should name its module");
+
+        const EzError tokenizeError = requireCompileError("\"unterminated\n", "flat_tokenize.ez");
+        require(tokenizeError.phase == EzErrorPhase::Tokenize, "expected a Tokenize error");
+        require(tokenizeError.module == "flat_tokenize.ez", "a tokenize error should name its module");
+        require(tokenizeError.line != 0, "a tokenize error should have a line");
+        require(!tokenizeError.snippet.empty(), "a tokenize error should carry a snippet");
+
+        const EzError parseError = requireCompileError("if 1\nprint\n", "flat_parse.ez");
+        require(parseError.phase == EzErrorPhase::Parse, "expected a Parse error");
+        require(parseError.module == "flat_parse.ez", "a parse error should name its module");
+        require(parseError.line != 0, "a parse error should have a line");
+
+        const EzError runtimeError = requireRuntimeErrorInsideAWord("flat_runtime.ez");
+        require(runtimeError.phase == EzErrorPhase::Runtime, "expected a Runtime error");
+        require(runtimeError.module == "flat_runtime.ez", "a runtime error should name its module");
+        require(runtimeError.line != 0, "a runtime error should have a line");
+        require(!runtimeError.snippet.empty(), "a runtime error should carry a snippet");
+        require(!runtimeError.trace.empty(), "a runtime error should carry a trace");
+    }
+
+    void positionRendersModuleLineColumn() {
+        const EzError error = requireRuntimeError("dup", "position.ez");
+
+        require(error.hasPosition(), "a runtime error should know where it happened");
+        require(error.position().rfind("position.ez:", 0) == 0,
+                "position() should start with the module, got '" + error.position() + "'");
+        require(error.position().find(":" + std::to_string(error.line)) != std::string::npos,
+                "position() should include the line, got '" + error.position() + "'");
+    }
+
+    void aPositionlessErrorStillNamesItsModule() {
+        // A rejected host call has no source position, but it must still say
+        // which module it was rejected in.
+        EzEngine engine;
+        EzRuntime runtime = engine.createRuntime(engine.compile("1 print\n", "no_position.ez"));
+
+        const auto result = runtime.pcallWord("no-such-word");
+        require(!result.ok, "an unknown word should fail the call");
+        require(result.error->module == "no_position.ez",
+                "a positionless error should still name its module, got '" + result.error->module + "'");
+        require(!result.error->hasPosition(), "a rejected host call has no source position");
+        require(result.error->position() == "no_position.ez",
+                "position() should be the bare module, got '" + result.error->position() + "'");
+    }
+
+    void aRuntimeErrorInAnIncludedModuleNamesThatModule() {
+        // The module a failure is reported in, and the source its snippet is
+        // cut from, are the included module's, not the root's.
+        const std::unordered_map<std::string, std::string> sources = {
+            {"inner.ez", "missing-from-module\n"}
+        };
+
+        EzEngineConfig config;
+        config.importResolver = [&sources](const std::string&, const std::string& path) {
+            const auto it = sources.find(path);
+            if (it == sources.end()) {
+                throw std::runtime_error("no such module: " + path);
+            }
+            return EzLoadedModule{.moduleName = path, .source = it->second};
+        };
+
+        EzEngine engine(config);
+        EzRuntime runtime = engine.createRuntime(engine.compile(R"(#"inner.ez")", "outer.ez"));
+        const auto result = runtime.pcallInitialize();
+
+        require(!result.ok, "the included module should fail the program");
+        require(result.error->module == "inner.ez",
+                "the error should name the included module, got '" + result.error->module + "'");
+        require(result.error->line == 1, "the error should be on the included module's line 1");
+        require(result.error->snippet.find("missing-from-module") != std::string::npos,
+                "the snippet should come from the included module, got '" + result.error->snippet + "'");
+    }
+
+    void aRuntimeErrorInACrlfModuleKeepsItsLine() {
+        // A module whose line endings are CRLF must report the line the token
+        // is on, and cut the snippet from that same line.
+        const std::unordered_map<std::string, std::string> sources = {
+            {"crlf.ez", "1 print\r\n2 print\r\nmissing-from-module\r\n"}
+        };
+
+        EzEngineConfig config;
+        config.importResolver = [&sources](const std::string&, const std::string& path) {
+            const auto it = sources.find(path);
+            if (it == sources.end()) {
+                throw std::runtime_error("no such module: " + path);
+            }
+            return EzLoadedModule{.moduleName = path, .source = it->second};
+        };
+
+        EzEngine engine(config);
+        EzRuntime runtime = engine.createRuntime(engine.compile(R"(#"crlf.ez")", "crlf-root.ez"));
+        const auto result = runtime.pcallInitialize();
+
+        require(!result.ok, "the CRLF module should fail the program");
+        require(result.error->module == "crlf.ez", "the error should name the CRLF module");
+        require(result.error->line == 3,
+                "the error should be on the module's line 3, got " + std::to_string(result.error->line));
+        require(result.error->snippet.find("missing-from-module") != std::string::npos,
+                "the snippet should be the failing line, got '" + result.error->snippet + "'");
+    }
+
+    void theInnermostTraceFrameAgreesWithTheErrorPosition() {
+        // One failure, one position: a host showing `error.line` and the top of
+        // `error.trace` must not see two different lines.
+        const EzError error = requireRuntimeErrorInsideAWord("agree.ez");
+
+        require(!error.trace.empty(), "a runtime error should carry a trace");
+        require(error.trace.front().line == error.line,
+                "the innermost trace frame should be on the reported line, " +
+                std::to_string(error.trace.front().line) + " vs " + std::to_string(error.line));
+        require(error.trace.front().module == error.module,
+                "the innermost trace frame should be in the reported module");
+    }
+
+    // ---------------------------------------------------------------------
     // The throwing entry points use the same structured type.
     // ---------------------------------------------------------------------
 
@@ -389,7 +529,7 @@ ok
         } catch (const EzException& e) {
             require(e.error().phase == EzErrorPhase::Runtime,
                     std::string("expected Runtime, got ") + phaseName(e.error().phase));
-            require(e.error().location.module == "throwing.ez", "the module should be named");
+            require(e.error().module == "throwing.ez", "the module should be named");
             return;
         } catch (const std::exception& e) {
             throw std::runtime_error("initialize threw a bare std::exception: " + std::string(e.what()));
@@ -407,12 +547,12 @@ ok
         } catch (const EzException& e) {
             require(e.error().phase == EzErrorPhase::Runtime,
                     std::string("expected Runtime, got ") + phaseName(e.error().phase));
-            require(e.error().location.module == "vm.ez",
-                    "a VM failure should name the module, got '" + e.error().location.module + "'");
-            require(e.error().location.line == 1,
+            require(e.error().module == "vm.ez",
+                    "a VM failure should name the module, got '" + e.error().module + "'");
+            require(e.error().line == 1,
                     "an unsupported token should be reported at line 1, got " +
-                    std::to_string(e.error().location.line));
-            require(e.error().location.column != 0, "an unsupported token should carry a column");
+                    std::to_string(e.error().line));
+            require(e.error().column != 0, "an unsupported token should carry a column");
             return;
         } catch (const std::exception& e) {
             throw std::runtime_error("runVm threw a bare std::exception: " + std::string(e.what()));
@@ -428,12 +568,12 @@ ok
         try {
             engine.runVm(program);
         } catch (const EzException& e) {
-            require(e.error().location.line == 2,
+            require(e.error().line == 2,
                     "the division on line 2 should be blamed, got line " +
-                    std::to_string(e.error().location.line));
-            require(e.error().location.column == 6,
+                    std::to_string(e.error().line));
+            require(e.error().column == 6,
                     "the division operator should be blamed, got column " +
-                    std::to_string(e.error().location.column));
+                    std::to_string(e.error().column));
             require(e.error().message.find("Division by zero") != std::string::npos,
                     "the message should say what went wrong, got '" + e.error().message + "'");
             return;
@@ -449,9 +589,9 @@ ok
         try {
             engine.runVm(program);
         } catch (const EzException& e) {
-            require(e.error().location.line == 2,
+            require(e.error().line == 2,
                     "the subtraction on line 2 should be blamed, got line " +
-                    std::to_string(e.error().location.line));
+                    std::to_string(e.error().line));
             return;
         }
 
@@ -485,9 +625,9 @@ branch
         const EzError& error = *result.error;
         require(error.phase == EzErrorPhase::Runtime,
                 std::string("expected Runtime, got ") + phaseName(error.phase));
-        require(error.location.line == 6,
+        require(error.line == 6,
                 "the failure should be positioned at the call to 'leaf' on line 6, got line " +
-                std::to_string(error.location.line));
+                std::to_string(error.line));
         require(error.message.find("host said no") != std::string::npos,
                 "the host's message should survive, got '" + error.message + "'");
 
@@ -519,7 +659,7 @@ outer
                 throw EzException(EzError{
                     .phase = EzErrorPhase::Runtime,
                     .message = "host reported this itself",
-                    .location = EzSourceLocation{"host_side", 42, 7},
+                    .module = "host_side", .line = 42, .column = 7,
                     .snippet = {}
                 });
             });
@@ -528,9 +668,9 @@ outer
         require(!result.ok, "the host function should fail the program");
         require(result.error->message == "host reported this itself",
                 "the host's own EzException should be kept as-is, got '" + result.error->message + "'");
-        require(result.error->location.line == 42,
+        require(result.error->line == 42,
                 "the host's own position should be kept, got line " +
-                std::to_string(result.error->location.line));
+                std::to_string(result.error->line));
     }
 }
 
@@ -553,6 +693,12 @@ int main() {
         {"nativeWordFailuresCarryTheTraceToo", nativeWordFailuresCarryTheTraceToo},
         {"aSuccessfulCallLeavesNoTrace", aSuccessfulCallLeavesNoTrace},
         {"compileErrorsHaveNoTrace", compileErrorsHaveNoTrace},
+        {"everyPhaseFillsTheSameFlatFields", everyPhaseFillsTheSameFlatFields},
+        {"positionRendersModuleLineColumn", positionRendersModuleLineColumn},
+        {"aPositionlessErrorStillNamesItsModule", aPositionlessErrorStillNamesItsModule},
+        {"aRuntimeErrorInAnIncludedModuleNamesThatModule", aRuntimeErrorInAnIncludedModuleNamesThatModule},
+        {"aRuntimeErrorInACrlfModuleKeepsItsLine", aRuntimeErrorInACrlfModuleKeepsItsLine},
+        {"theInnermostTraceFrameAgreesWithTheErrorPosition", theInnermostTraceFrameAgreesWithTheErrorPosition},
         {"throwingEntryPointsThrowEzException", throwingEntryPointsThrowEzException},
         {"vmFailuresAreStructuredErrors", vmFailuresAreStructuredErrors},
         {"vmRuntimeFailuresCarryTheirSourceLine", vmRuntimeFailuresCarryTheirSourceLine},

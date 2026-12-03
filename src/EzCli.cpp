@@ -28,14 +28,14 @@ namespace {
         out << "[ERROR]: " << phaseToString(error.phase) << " error encountered!\n";
         out << "Message      : " << error.message << "\n";
 
-        if (!error.location.module.empty()) {
-            out << "Module       : " << error.location.module << "\n";
+        if (!error.module.empty()) {
+            out << "Module       : " << error.module << "\n";
         }
-        if (error.location.line != 0) {
-            out << "Line         : " << error.location.line << "\n";
+        if (error.line != 0) {
+            out << "Line         : " << error.line << "\n";
         }
-        if (error.location.column != 0) {
-            out << "Column       : " << error.location.column << "\n";
+        if (error.column != 0) {
+            out << "Column       : " << error.column << "\n";
         }
         if (!error.snippet.empty()) {
             out << error.snippet;

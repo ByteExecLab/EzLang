@@ -38,7 +38,15 @@ namespace {
                 continue;
             }
 
-            if (c != '\r' && includeLines.contains(lineNumber)) {
+            // A bare `\r` is a line break too. Tokens are positioned by a
+            // tokenizer that counts it as one, so the masking has to agree, or
+            // a CRLF module loses its last line and its columns drift.
+            if (c == '\r') {
+                ++lineNumber;
+                continue;
+            }
+
+            if (includeLines.contains(lineNumber)) {
                 c = ' ';
             }
         }
@@ -115,7 +123,7 @@ EzCompiledProgram EzEngine::compile(const EzLoadedModule& root) const {
         throw EzException(EzError{
             .phase = phase,
             .message = e.what(),
-            .location = EzSourceLocation{root.moduleName, 0, 0},
+            .module = root.moduleName, .line = 0, .column = 0,
             .snippet = {}
         });
     }
@@ -133,7 +141,7 @@ EzCompiledProgram EzEngine::compile(const EzLoadedModule& root) const {
         throw EzException(EzError{
             .phase = EzErrorPhase::Parse,
             .message = e.what(),
-            .location = EzSourceLocation{root.moduleName, 0, 0},
+            .module = root.moduleName, .line = 0, .column = 0,
             .snippet = {}
         });
     }

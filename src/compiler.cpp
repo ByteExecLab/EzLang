@@ -81,7 +81,7 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens) {
                 throw EzException(EzError{
                     .phase = EzErrorPhase::Runtime,
                     .message = "compileToBytecode: unsupported token " + tokenTypeToString(token.type),
-                    .location = EzSourceLocation{token.module, token.line, token.column},
+                    .module = token.module, .line = token.line, .column = token.column,
                     .snippet = {}
                 });
             }

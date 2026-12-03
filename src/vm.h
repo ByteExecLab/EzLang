@@ -34,7 +34,7 @@ private:
      * A failure is usually raised after the operands are consumed, so the
      * position of an earlier instruction is kept as a fallback.
      */
-    [[nodiscard]] EzSourceLocation locationAt(std::size_t ip) const;
+    [[nodiscard]] EzError locationAt(std::size_t ip) const;
 
     /**
      * The structured error for a failure at the instruction being executed.

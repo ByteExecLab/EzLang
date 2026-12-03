@@ -161,14 +161,14 @@ end
 
         const auto failure = runtime.pcallWord("boom");
         requireError(failure, "Unknown word 'missing-word'", "pcallWord boom");
-        require(failure.error->location.module == "pcall_location.ez",
+        require(failure.error->module == "pcall_location.ez",
                 "runtime error should name the module it came from");
         // `boom` is called from the top level on line 7, and the unknown word
         // it contains is on line 6. The error points at the call, so the line
         // a reader sees is the one that ran, not the body's.
-        require(failure.error->location.line == 7,
+        require(failure.error->line == 7,
                 "runtime error should point at the calling line, got " +
-                std::to_string(failure.error->location.line));
+                std::to_string(failure.error->line));
         require(!failure.error->snippet.empty(), "runtime error should carry a source snippet");
     }
 
@@ -640,7 +640,7 @@ end
 
         const auto failure = runtime.pcallWord("hostBoom");
         requireError(failure, "host refused the call", "hostBoom");
-        require(failure.error->location.module == "limits_native.ez",
+        require(failure.error->module == "limits_native.ez",
                 "a host failure should still be located in the script");
 
         // A native word pushing through a host function is still bound by the stack limit.
@@ -908,12 +908,12 @@ end
 
         const auto word = runtime.pcallWord("read-shared-word");
         requireError(word, "Ambiguous import of word 'shared'", "ambiguous word import");
-        require(word.error->location.module == "ambiguous-root.ez",
+        require(word.error->module == "ambiguous-root.ez",
                 "ambiguous word errors should name the importing module");
 
         const auto global = runtime.pcallWord("read-shared-global");
         requireError(global, "Ambiguous import of 'shared'", "ambiguous global import");
-        require(global.error->location.module == "ambiguous-root.ez",
+        require(global.error->module == "ambiguous-root.ez",
                 "ambiguous global errors should name the importing module");
     }
 

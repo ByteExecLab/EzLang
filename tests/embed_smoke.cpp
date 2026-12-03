@@ -437,15 +437,15 @@ end
         EzRuntime diamondRuntime = moduleEngine.createRuntime(diamondProgram);
         const EzCallResult diamondInit = diamondRuntime.pcallInitialize();
         require(diamondInit.ok, "diamond include program should initialize: " +
-                (diamondInit.error ? diamondInit.error->message + " at " + diamondInit.error->location.module + ":" + std::to_string(diamondInit.error->location.line) : "no error"));
+                (diamondInit.error ? diamondInit.error->message + " at " + diamondInit.error->module + ":" + std::to_string(diamondInit.error->line) : "no error"));
         if (diamondInit.error) {
             std::cerr << "diamond init: " << diamondInit.error->message << " @"
-                      << diamondInit.error->location.module << ":" << diamondInit.error->location.line << "\n";
+                      << diamondInit.error->module << ":" << diamondInit.error->line << "\n";
         }
         const auto diamondRead = diamondRuntime.pcallWord("readShared");
         if (diamondRead.error) {
             std::cerr << "diamond read: " << diamondRead.error->message << " @"
-                      << diamondRead.error->location.module << ":" << diamondRead.error->location.line << "\n";
+                      << diamondRead.error->module << ":" << diamondRead.error->line << "\n";
             std::cerr << "diamond links:";
             for (const auto& link : diamondProgram.moduleImports) {
                 std::cerr << " " << link.fromModule << "->" << link.toModule;
@@ -462,9 +462,9 @@ end
         const EzCallResult brokenInit = brokenRuntime.pcallInitialize();
         require(!brokenInit.ok, "a failure in an included module should surface at initialize");
         require(brokenInit.error.has_value(), "included module failure should include an error");
-        require(brokenInit.error->location.module == "broken.ez",
+        require(brokenInit.error->module == "broken.ez",
                 "runtime diagnostics should report the included module");
-        require(brokenInit.error->location.line == 1,
+        require(brokenInit.error->line == 1,
                 "runtime diagnostics should report the included module line");
         require(brokenInit.error->snippet.find("missing-from-module") != std::string::npos,
                 "runtime diagnostics should use the included module source");
@@ -541,8 +541,8 @@ end
             const EzCallResult includeOnceInit = includeOnceRuntime.pcallInitialize();
             if (!includeOnceInit.ok && includeOnceInit.error.has_value()) {
                 std::cerr << "include-once init failed: " << includeOnceInit.error->message
-                          << " @" << includeOnceInit.error->location.module
-                          << ":" << includeOnceInit.error->location.line << "\n"
+                          << " @" << includeOnceInit.error->module
+                          << ":" << includeOnceInit.error->line << "\n"
                           << includeOnceInit.error->snippet << "\n";
             }
             require(includeOnceInit.ok,
@@ -648,8 +648,8 @@ end
 
                 blockErrorFailed =
                     e.error().phase == EzErrorPhase::Parse &&
-                    e.error().location.module == "bad-block.ez" &&
-                    e.error().location.line == 1 &&
+                    e.error().module == "bad-block.ez" &&
+                    e.error().line == 1 &&
                     e.error().message.find("Unclosed word") != std::string::npos;
             }
             require(blockErrorFailed,

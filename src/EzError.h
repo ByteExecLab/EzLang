@@ -1,31 +1,20 @@
-//
-// Created by marek on 3/27/2026.
-//
-
 #ifndef EZLANG_EZERROR_H
 #define EZLANG_EZERROR_H
+#include <cstddef>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
+/**
+ * Which stage of the engine produced a failure.
+ */
 enum class EzErrorPhase {
     Load,
     Tokenize,
     Parse,
     Runtime
-};
-
-/**
- * Where a failure happened.
- *
- * `line` and `column` are 0 when the failure has no meaningful position (a
- * runtime limit hit between instructions, a missing file).
- */
-struct EzSourceLocation {
-    std::string module = "<unknown>";
-    size_t line = 0;
-    size_t column = 0;
 };
 
 /**
@@ -41,20 +30,70 @@ struct EzCallFrame {
     std::string module;
     size_t line = 0;
     size_t column = 0;
+
+    [[nodiscard]] std::string position() const {
+        std::string out = module.empty() ? std::string("<unknown>") : module;
+
+        if (line != 0) {
+            out += ":" + std::to_string(line);
+            if (column != 0) {
+                out += ":" + std::to_string(column);
+            }
+        }
+
+        return out;
+    }
 };
 
 /**
  * One host-facing failure.
  *
- * This is the single structured error type at the engine boundary: it is what
+ * This is the single error type at the engine boundary: it is what
  * `EzException` carries, what `EzCallResult::error` holds, and what the CLI
  * renders. Nothing in the engine prints an error or terminates the process.
+ *
+ * Everything a host needs to show a failure is a plain member, so reading an
+ * error never means chasing a nested struct:
+ *
+ * @code
+ * auto result = runtime.pcallRun();
+ * if (!result.ok) {
+ *     std::cerr << result.error->message
+ *               << " at " << result.error->module
+ *               << ":" << result.error->line
+ *               << ":" << result.error->column << "\n";
+ * }
+ * @endcode
  */
 struct EzError {
-    EzErrorPhase phase;
+    EzErrorPhase phase = EzErrorPhase::Runtime;
     std::string message;
-    EzSourceLocation location;
+
+    /**
+     * The module the failure happened in.
+     *
+     * Always filled in for a compile failure (the module being compiled) and
+     * for a runtime failure (the module of the failing token). It is empty
+     * only for a failure that happened before any module was known.
+     */
+    std::string module;
+
+    /**
+     * Where in `module` the failure happened, 1-based.
+     *
+     * Both are 0 when the failure has no meaningful position: a runtime limit
+     * hit between instructions, a missing file, a rejected word call.
+     */
+    size_t line = 0;
+    size_t column = 0;
+
+    /**
+     * The offending source line with a caret under the column, ready to print.
+     *
+     * Empty when the position is unknown or the source is no longer available.
+     */
     std::string snippet;
+
     /**
      * The words that were running when the failure happened, innermost first.
      *
@@ -62,6 +101,31 @@ struct EzError {
      * phases leave it empty. The innermost entry repeats the failing word.
      */
     std::vector<EzCallFrame> trace;
+
+    /**
+     * `"module:line:column"`, with the parts that are known.
+     *
+     * A host that just wants one line for a log can print this.
+     */
+    [[nodiscard]] std::string position() const {
+        std::string out = module.empty() ? std::string("<unknown>") : module;
+
+        if (line != 0) {
+            out += ":" + std::to_string(line);
+            if (column != 0) {
+                out += ":" + std::to_string(column);
+            }
+        }
+
+        return out;
+    }
+
+    /**
+     * True when the failure knows where it happened.
+     */
+    [[nodiscard]] bool hasPosition() const {
+        return line != 0;
+    }
 };
 
 /**
@@ -73,16 +137,18 @@ struct EzError {
  */
 class EzException : public std::runtime_error {
 public:
-    explicit EzException(EzError error) : std::runtime_error(error.message), m_error(std::move(error)){}
-    [[nodiscard]] EzError error() const {
+    explicit EzException(EzError error) : std::runtime_error(error.message), m_error(std::move(error)) {}
+
+    [[nodiscard]] const EzError& error() const noexcept {
         return m_error;
     }
+
 private:
     EzError m_error;
 };
 
 /**
- * A structured runtime failure that has not been given a source position yet.
+ * A runtime failure that has not been given a source position yet.
  *
  * The stack, the native-word dispatch and the table helpers sit below the
  * interpreter's token cursor, so they cannot fill in module/line/column
@@ -94,9 +160,11 @@ private:
 class EzRuntimeFailure : public std::runtime_error {
 public:
     explicit EzRuntimeFailure(std::string message) : std::runtime_error(message), m_message(std::move(message)) {}
-    [[nodiscard]] const std::string& message() const {
+
+    [[nodiscard]] const std::string& message() const noexcept {
         return m_message;
     }
+
 private:
     std::string m_message;
 };
@@ -119,8 +187,11 @@ inline EzException toEzException(const std::exception& error,
     return EzException(EzError{
         .phase = phase,
         .message = error.what(),
-        .location = EzSourceLocation{moduleName, 0, 0},
-        .snippet = {}
+        .module = moduleName,
+        .line = 0,
+        .column = 0,
+        .snippet = {},
+        .trace = {}
     });
 }
 

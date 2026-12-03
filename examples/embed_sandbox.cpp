@@ -28,8 +28,8 @@ namespace {
         }
 
         const auto& error = *result.error;
-        std::cout << error.message << " [" << error.location.module << ':'
-                  << error.location.line << ':' << error.location.column << "]\n";
+        std::cout << error.message << " [" << error.module << ':'
+                  << error.line << ':' << error.column << "]\n";
     }
 }
 

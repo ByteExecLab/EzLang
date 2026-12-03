@@ -35,7 +35,7 @@ namespace {
         throw EzException(EzError{
             .phase = EzErrorPhase::Load,
             .message = message,
-            .location = EzSourceLocation{module, line, column},
+            .module = module, .line = line, .column = column,
             .snippet = snippet
         });
     }

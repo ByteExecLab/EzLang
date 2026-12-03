@@ -120,7 +120,7 @@ Use `registerNativeWord(...)` only when direct `Interpreter`/stack access is nec
 
 - `compile(...)`, `initialize()`, `callWord(...)`, and `callWordInModule(...)` use throwing APIs; catch `EzException` for structured script failures.
 - `pcallInitialize()`, `pcallWord(...)`, and `pcallWordInModule(...)` return `EzCallResult` and are preferable at an untrusted-plugin boundary.
-- On failure, inspect `result.error->phase`, `message`, `location`, and `snippet`.
+- On failure, inspect `result.error->phase`, `message`, `module`, `line`, `column`, `snippet` and `trace` — one flat `EzError` (`error->position()` renders `module:line:column`).
 - A failed initialization does not mark the runtime initialized.
 
 The host still owns policy: report the error, disable the plugin, retry with different input, or stop using that runtime.

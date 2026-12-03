@@ -11,7 +11,7 @@ namespace {
             .error = EzError{
                 .phase = EzErrorPhase::Runtime,
                 .message = e.what(),
-                .location = EzSourceLocation{moduleName, 0, 0},
+                .module = moduleName, .line = 0, .column = 0,
                 .snippet = {}
             }
         };
