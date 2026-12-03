@@ -61,7 +61,8 @@ Open in M1:
 - Ensure import resolution is fully host-controlled: no implicit disk access in embedded mode.
 
 ### M5. VM and Tooling
-- [x] A parity test that can fail: `tests/parity_tests.cpp` (`ezlang_parity_tests`) runs every script under `tests/` on the interpreter and on the VM and compares what a host would see — the text written to the sink, or the failure's phase and message. Gaps are counted against an explicit list, not skipped, so the suite reports a number: **5/27 scripts agree today, 22 recorded gaps**. A script that starts agreeing while still listed fails the test, and so does a listed gap that stops failing the way it is recorded, so the list cannot rot.
+- [x] A parity test that can fail: `tests/parity_tests.cpp` (`ezlang_parity_tests`) runs every script under `tests/` on the interpreter and on the VM and compares what a host would see — the text written to the sink, or the failure's phase and message. Gaps are counted against an explicit list, not skipped, so the suite reports a number: **6/27 scripts agree today, 21 recorded gaps**. A script that starts agreeing while still listed fails the test, and so does a listed gap that stops failing the way it is recorded, so the list cannot rot.
+- [x] Variables on the VM: `let`, `set`, `var`, `@name` and `value ! name` compile and run with the interpreter's rules — a call frame of its own, `let` refusing a rebind, `set` reaching only a local it can see, globals only through their explicit syntax — plus a frame stack in `vm.cpp` (`CALL`/`RET` are still unimplemented, so nothing pushes past the top-level frame yet). `var_initial_value.ez` moved to agreeing; the parity test also pins seven variable-mistake messages that both engines must refuse, so an agreeing count cannot hide a VM that accepts what the interpreter rejects.
 - Keep interpreter execution as the reference implementation until tests prove VM parity.
 - Expand only after the host API is stable:
     - compile once, run many

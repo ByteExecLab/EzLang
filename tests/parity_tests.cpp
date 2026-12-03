@@ -74,6 +74,43 @@ namespace {
         }
     };
 
+    /** The same run as runOn, from source text a test wrote itself. */
+    Outcome runSource(const std::string& source, const std::string& moduleName, const bool useVm) {
+        Outcome outcome;
+
+        EzEngineConfig config;
+        config.nativeRegistrars = {registerStdIo};
+        EzEngine engine(config);
+
+        EzCompiledProgram compiled;
+        try {
+            compiled = engine.compile(source, moduleName);
+        } catch (const EzException& failure) {
+            outcome.phase = phaseName(failure.error().phase);
+            outcome.message = failure.error().message;
+            return outcome;
+        }
+
+        std::string captured;
+        EzHostIo sink;
+        sink.write = [&captured](const std::string& text) { captured += text; };
+
+        try {
+            if (useVm) {
+                engine.runVm(compiled, sink);
+            } else {
+                engine.runInterpreted(compiled, sink);
+            }
+            outcome.ok = true;
+            outcome.output = captured;
+        } catch (const EzException& failure) {
+            outcome.phase = phaseName(failure.error().phase);
+            outcome.message = failure.error().message;
+        }
+
+        return outcome;
+    }
+
     Outcome runOn(const fs::path& script, const bool useVm) {
         Outcome outcome;
 
@@ -163,7 +200,6 @@ namespace {
             {"table_basic.ez", "compile"},
             {"table_helpers.ez", "compile"},
             {"table_reference.ez", "compile"},
-            {"var_initial_value.ez", "compile"},
             {"while_basic.ez", "compile"},
             {"while_break.ez", "compile"},
         };
@@ -259,6 +295,63 @@ namespace {
     }
 
     /**
+     * The VM's variables refuse the same programs the interpreter refuses.
+     *
+     * A shared number of agreeing scripts is not enough on its own: a VM that
+     * accepted `let x` twice, or a `set` of a name nothing bound, would still
+     * agree on the scripts that never do that. These are the rules the two
+     * engines have to share, checked on each one separately.
+     */
+    void bothEnginesRefuseTheSameVariableMistakes() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        // Top-level statements only: the VM cannot compile a `word` yet, and
+        // `let` at the top level binds into the program's own frame, which is
+        // the same scope a call's frame is for these rules.
+        const std::vector<Case> cases = {
+            {"let twice in one call",
+             "1 let x\n2 let x\n",
+             "already a local in this frame"},
+            {"set a name nothing bound",
+             "5 set x\n",
+             "local not defined in this frame"},
+            {"let with an empty stack",
+             "let x\n",
+             "Stack underflow"},
+            {"var twice",
+             "0 var x\n0 var x\n",
+             "has already been defined"},
+            {"var with an empty stack",
+             "var x\n",
+             "expected an initial value"},
+            {"read a global nothing defined",
+             "@nope\n",
+             "Undefined variable"},
+            {"write a global nothing defined",
+             "5 ! nope\n",
+             "Undefined variable"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(!interpreted.ok, testCase.name + ": the interpreter should refuse this");
+            check(!vm.ok, testCase.name + ": the VM should refuse this too");
+            check(interpreted.message.find(testCase.expected) != std::string::npos,
+                  testCase.name + ": the interpreter's message should say '" + testCase.expected +
+                      "', was '" + interpreted.message + "'");
+            check(vm.message.find(testCase.expected) != std::string::npos,
+                  testCase.name + ": the VM's message should say '" + testCase.expected +
+                      "', was '" + vm.message + "'");
+        }
+    }
+
+    /**
      * A gap is recorded for the right reason.
      *
      * A script listed as a compile gap must fail on the VM at compile time: if
@@ -292,6 +385,7 @@ int main() {
     std::cout << "Interpreter/VM parity\n";
 
     theInterpreterAndTheVmAgreeOnEveryScript();
+    bothEnginesRefuseTheSameVariableMistakes();
     everyRecordedGapStillFailsTheWayItIsRecorded();
 
     std::cout << (failures == 0 ? "  ok   " : "  FAIL ") << (checks - failures) << "/" << checks

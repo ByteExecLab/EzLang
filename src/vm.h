@@ -10,6 +10,10 @@
 #include "Stack.h"
 #include "Utils.h"
 
+#include <string>
+#include <unordered_map>
+#include <vector>
+
 class VM {
 public:
     explicit VM(BytecodeProgram program,
@@ -44,11 +48,33 @@ private:
      */
     [[nodiscard]] EzException fail(const std::string& message) const;
 
+    /**
+     * One running call, and the locals bound in it.
+     *
+     * The top-level frame is always there, so `let` at the top level binds into
+     * the program itself and `set` never reaches past a call boundary.
+     */
+    struct Frame {
+        std::unordered_map<std::string, StackValue> locals;
+    };
+
+    /** A name from the constant table, or a failure naming the instruction. */
+    [[nodiscard]] const std::string& nameAt(const Instruction& ins, const char* opcode) const;
+
+    /** Reads a binding the call can see, walking its frames innermost first. */
+    [[nodiscard]] const StackValue* findLocal(const std::string& name) const;
+
+    /** The frame a `set` may write to, or null when no visible frame holds the name. */
+    [[nodiscard]] StackValue* findWritableLocal(const std::string& name);
+
     BytecodeProgram m_program;
     Stack m_stack;
     EzHostIo m_hostIo;
     std::string m_moduleName;
     std::size_t m_ip = 0; // instruction pointer
+
+    std::vector<Frame> m_frames{Frame{}};
+    std::unordered_map<std::string, StackValue> m_globals;
 };
 
 #endif //EZLANG_VM_H

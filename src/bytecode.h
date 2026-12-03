@@ -36,6 +36,22 @@ enum class OpCode {
     CALL,
     RET,
 
+    // Locals: `let` binds, `set` rebinds an existing local.
+    //
+    // The name travels in the constant table as a string, so a name is stored
+    // once however many times a program mentions it.
+    LOCAL_LET,
+    LOCAL_SET,
+
+    // A bare name that is not a word: read it from the call's locals.
+    LOCAL_GET,
+
+    // Globals, reached only through their explicit syntax: `@name` reads,
+    // `value ! name` writes, `value var name` declares.
+    GLOBAL_GET,
+    GLOBAL_SET,
+    GLOBAL_DEFINE,
+
     // End program
     HLT,
 };
@@ -95,6 +111,12 @@ inline const char* toString(OpCode op) {
         case OpCode::JUMP_IF_FALSE: return "JUMP_IF_FALSE";
         case OpCode::CALL:          return "CALL";
         case OpCode::RET:           return "RET";
+        case OpCode::LOCAL_LET:     return "LOCAL_LET";
+        case OpCode::LOCAL_SET:     return "LOCAL_SET";
+        case OpCode::LOCAL_GET:     return "LOCAL_GET";
+        case OpCode::GLOBAL_GET:    return "GLOBAL_GET";
+        case OpCode::GLOBAL_SET:    return "GLOBAL_SET";
+        case OpCode::GLOBAL_DEFINE: return "GLOBAL_DEFINE";
         case OpCode::HLT:           return "HLT";
     }
     return "<unknown-opcode>";

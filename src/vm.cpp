@@ -50,6 +50,38 @@ EzException VM::fail(const std::string& message) const {
     });
 }
 
+const std::string& VM::nameAt(const Instruction& ins, const char* opcode) const {
+    const auto index = ins.argIndex;
+    if (index < 0 || static_cast<std::size_t>(index) >= m_program.constants.size()) {
+        throw fail(std::string("[VM]: Invalid name index for ") + opcode);
+    }
+
+    const StackValue& constant = m_program.constants[static_cast<std::size_t>(index)];
+    if (const auto* name = std::get_if<std::string>(&constant)) {
+        return *name;
+    }
+
+    throw fail(std::string("[VM]: ") + opcode + " needs a name");
+}
+
+const StackValue* VM::findLocal(const std::string& name) const {
+    for (auto frame = m_frames.rbegin(); frame != m_frames.rend(); ++frame) {
+        if (const auto it = frame->locals.find(name); it != frame->locals.end()) {
+            return &it->second;
+        }
+    }
+    return nullptr;
+}
+
+StackValue* VM::findWritableLocal(const std::string& name) {
+    for (auto frame = m_frames.rbegin(); frame != m_frames.rend(); ++frame) {
+        if (const auto it = frame->locals.find(name); it != frame->locals.end()) {
+            return &it->second;
+        }
+    }
+    return nullptr;
+}
+
 void VM::run() {
     const auto& code = m_program.code;
 
@@ -215,6 +247,93 @@ void VM::run() {
                     throw fail("[VM]: Mismatched types for 'MOD' operation");
                 }
 
+                advanceIP();
+                break;
+            }
+            // -------------------- Locals ------------------------
+            //
+            // `let` binds into the call's own frame and refuses to rebind, so a
+            // local and a global of the same name never quietly become the
+            // other one. `set` writes the innermost frame that already holds
+            // the name.
+            case OpCode::LOCAL_LET: {
+                const std::string& name = nameAt(ins, "LOCAL_LET");
+                if (m_stack.empty()) {
+                    throw fail("[VM]: Stack underflow on 'let " + name + "'");
+                }
+
+                Frame& frame = m_frames.back();
+                if (frame.locals.contains(name)) {
+                    throw fail("[VM]: 'let " + name + "': already a local in this frame; "
+                               "use 'set " + name + "' to change it");
+                }
+
+                frame.locals.emplace(name, m_stack.pop());
+                advanceIP();
+                break;
+            }
+            case OpCode::LOCAL_SET: {
+                const std::string& name = nameAt(ins, "LOCAL_SET");
+                StackValue* local = findWritableLocal(name);
+                if (local == nullptr) {
+                    throw fail("[VM]: 'set " + name + "': local not defined in this frame");
+                }
+                if (m_stack.empty()) {
+                    throw fail("[VM]: Stack underflow on 'set " + name + "'");
+                }
+
+                *local = m_stack.pop();
+                advanceIP();
+                break;
+            }
+            case OpCode::LOCAL_GET: {
+                const std::string& name = nameAt(ins, "LOCAL_GET");
+                const StackValue* local = findLocal(name);
+                if (local == nullptr) {
+                    throw fail("[VM]: Unknown local '" + name + "'");
+                }
+
+                m_stack.push(*local);
+                advanceIP();
+                break;
+            }
+            // -------------------- Globals -----------------------
+            //
+            // Globals are reachable only through their explicit syntax, so a
+            // bare name is never an implicit global read.
+            case OpCode::GLOBAL_GET: {
+                const std::string& name = nameAt(ins, "GLOBAL_GET");
+                if (const auto it = m_globals.find(name); it != m_globals.end()) {
+                    m_stack.push(it->second);
+                    advanceIP();
+                    break;
+                }
+
+                throw fail("[VM]: Undefined variable '" + name + "'");
+            }
+            case OpCode::GLOBAL_SET: {
+                const std::string& name = nameAt(ins, "GLOBAL_SET");
+                if (!m_globals.contains(name)) {
+                    throw fail("[VM]: Undefined variable '" + name + "'");
+                }
+                if (m_stack.empty()) {
+                    throw fail("[VM]: Cannot store variable: Stack is empty");
+                }
+
+                m_globals[name] = m_stack.pop();
+                advanceIP();
+                break;
+            }
+            case OpCode::GLOBAL_DEFINE: {
+                const std::string& name = nameAt(ins, "GLOBAL_DEFINE");
+                if (m_globals.contains(name)) {
+                    throw fail("[VM]: Variable '" + name + "' has already been defined");
+                }
+                if (m_stack.empty()) {
+                    throw fail("[VM]: Cannot define a variable: expected an initial value on the stack before 'var'");
+                }
+
+                m_globals.emplace(name, m_stack.pop());
                 advanceIP();
                 break;
             }

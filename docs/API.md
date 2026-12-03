@@ -1151,6 +1151,13 @@ opcode set and refuses anything outside it, so most programs fail on it with
 `compileToBytecode: unsupported token <TOKEN>`. Choose the interpreter for
 anything a host depends on.
 
+What the VM does run today: literals, arithmetic, `print`, and the variable
+forms — `let`, `set`, `var`, `@name`, `value ! name` — with the interpreter's
+rules (a call frame of its own, `let` refusing a rebind, `set` reaching only a
+local it can see, globals only through their explicit syntax). A bare name and
+`word` are still refused, so anything with a word call or a local read is
+interpreter-only.
+
 `tests/parity_tests.cpp` runs every script in `tests/` on both and compares the
 output or the failure, and it fails when the two disagree in a way not recorded
 in its gap list. Read that test for the current number rather than assuming.
