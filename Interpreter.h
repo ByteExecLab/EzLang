@@ -11,6 +11,7 @@
 #include <limits>
 
 #include "EzError.h"
+#include "EzHostIo.h"
 #include "Loader.h"
 #include "Stack.h"
 #include "Tokenizer.h"
@@ -174,6 +175,16 @@ public:
     void registerHostFunction(const std::string& name, int arity, EzHostFunction fn);
 
     Stack& stack();
+
+    /**
+     * Installs the host I/O sink used by PRINT, TRACE and the sys-* words.
+     *
+     * The engine itself never touches std::cout/std::cin: with no sink set
+     * the interpreter writes nothing, so an embedded runtime stays silent
+     * unless its host asks for output.
+     */
+    void setHostIo(EzHostIo hostIo);
+    [[nodiscard]] const EzHostIo& hostIo() const;
 
     void setRuntimeLimits(size_t instructionBudget,
                           size_t maxCallDepth,
@@ -1005,15 +1016,15 @@ private:
     void executeWhile();
 
     /**
-     * Prints the value held by a std::variant to the standard output stream (std::cout).
+     * Renders a value to the host I/O sink.
      *
      * This function uses std::visit to determine the actual type of the value
-     * stored within the variant and then prints that value accordingly. It handles
+     * stored within the variant and then writes that value accordingly. It handles
      * both 'int' and 'std::string' types.
      *
      * @param value A const reference to the std::variant whose value is to be printed.
      */
-    static void printVariant(const StackValue& value);
+    void printVariant(const StackValue& value);
 
     /**
      * Defines a new global variable with an initial value in the interpreter.
@@ -1929,8 +1940,8 @@ private:
      * ```
      *
      * ### Output Stream
-     * The snippet is printed to `std::cerr` so it does not interfere with
-     * normal program output on `stdout`.
+     * The snippet goes to `std::cerr`, the host's error channel, so it never
+     * interferes with script output on the host's EzHostIo sink.
      */
     void printRuntimeErrorContext(size_t line , size_t column) const;
 
@@ -1995,6 +2006,13 @@ private:
     Token getCurrentToken() const;
 
 private:
+    /**
+     * @brief The host's text I/O sink for PRINT, TRACE and the sys-* words.
+     *
+     * Empty unless the host installs one, so an embedded runtime stays silent
+     * by default and the engine never writes to std::cout.
+     */
+    EzHostIo m_hostIo;
 
     /**
      * @brief Holds the full original source code being interpreted.

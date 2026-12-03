@@ -7,10 +7,15 @@
 
 ## Milestones
 ### M1. Engine Boundary and Error Model
-- Split the reusable engine from the CLI in [`/D:/projects/tryit/ezlang/main.cpp`](D:/projects/tryit/ezlang/main.cpp).
-- Replace all `std::exit` paths in parsing/loading/runtime with structured error returns or exceptions caught at the engine boundary.
-- Introduce a single host-facing error type with: phase, message, module, line, column, optional snippet, and word call trace.
-- Make source loading/import resolution host-provided by interface, with the current filesystem include loader retained only for the CLI.
+- [x] Split the reusable engine from the CLI. `ezlang_core` holds the engine and never parses `argv`, opens a file, or touches `std::cout`/`std::cin`; `ezlang_cli` holds argument parsing (`EzCli.cpp`), filesystem imports, stdio wiring (`std/StdIo.cpp`, `std/StdIoHost.cpp`) and error rendering. `main.cpp` forwards to `ezcli::runMain`.
+- [x] Text I/O crosses the boundary through `EzHostIo` (`write`, `readLine`, `isInteractive`). With no sink installed the engine is silent, so an embedded plugin cannot print over the host's console.
+- [x] Replace all `std::exit` paths in parsing/loading/runtime with structured error returns or exceptions caught at the engine boundary.
+- [x] Introduce a single host-facing error type with: phase, message, module, line, column, optional snippet, and word call trace.
+- [x] Make source loading/import resolution host-provided by interface, with the current filesystem include loader retained only for the CLI.
+
+Open in M1:
+- The `EzError` "word call trace" field is not populated yet.
+- `Interpreter::printRuntimeErrorContext` still writes to `std::cerr` directly; it is not part of the script output path, but a host that wants its errors elsewhere has to re-render `EzError` itself.
 
 ### M2. Proper Runtime Semantics
 - Finish real call frames for words in [`/D:/projects/tryit/ezlang/Interpreter.cpp`](D:/projects/tryit/ezlang/Interpreter.cpp): each word call gets an isolated frame, locals are readable, and `let`/`set` semantics are explicit.

@@ -24,21 +24,34 @@ set(EZLANG_CORE_SOURCES
         compiler.h
         Utils.cpp
         Utils.h
-        std/StdIo.cpp
-        std/StdIo.h
-        std/platform_io.h
-        std/platfrom_io.cpp
         EzEngine.cpp
         EzEngine.h
         EzRuntime.cpp
         EzRuntime.h
+        EzHostIo.h
         EzError.h)
 
+# The reusable engine. It never touches std::cout/std::cin, never reads the
+# filesystem, and never parses argv: a host supplies source text, an import
+# resolver and an EzHostIo sink. This is the only library an embedder links.
 add_library(ezlang_core STATIC ${EZLANG_CORE_SOURCES})
 target_include_directories(ezlang_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
+# Command-line front end: argument parsing, filesystem imports, stdio wiring
+# and error rendering. Kept out of ezlang_core so embedders do not inherit it.
+add_library(ezlang_cli STATIC
+        EzCli.cpp
+        EzCli.h
+        std/StdIo.cpp
+        std/StdIo.h
+        std/StdIoHost.cpp
+        std/StdIoHost.h
+        std/platform_io.h
+        std/platfrom_io.cpp)
+target_link_libraries(ezlang_cli PUBLIC ezlang_core)
+
 add_executable(ezlang main.cpp)
-target_link_libraries(ezlang PRIVATE ezlang_core)
+target_link_libraries(ezlang PRIVATE ezlang_cli)
 
 set(EZLANG_EMBED_EXAMPLES
         embed_basic
@@ -66,6 +79,13 @@ if (EZLANG_BUILD_SMOKE_TESTS)
     target_link_libraries(ezlang_runtime_tests PRIVATE ezlang_core)
 
     add_test(NAME ezlang_runtime_tests COMMAND ezlang_runtime_tests)
+
+    # The host boundary: engine silence by default, the EzHostIo sink, and the
+    # CLI's argv/error policy (which links ezlang_cli on purpose).
+    add_executable(ezlang_host_io_tests tests/host_io_tests.cpp)
+    target_link_libraries(ezlang_host_io_tests PRIVATE ezlang_cli)
+
+    add_test(NAME ezlang_host_io_tests COMMAND ezlang_host_io_tests)
 endif ()
 
 function(ezlang_apply_platform_linking target_name)
@@ -115,4 +135,8 @@ endif ()
 
 if (TARGET ezlang_runtime_tests)
     ezlang_apply_platform_linking(ezlang_runtime_tests)
+endif ()
+
+if (TARGET ezlang_host_io_tests)
+    ezlang_apply_platform_linking(ezlang_host_io_tests)
 endif ()

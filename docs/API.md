@@ -235,6 +235,19 @@ Use `EzRuntime::pcallWord(...)` for protected host calls that return errors as d
 
 Declared in [EzEngine.h](/EzEngine.h).
 
+### Libraries
+
+The build has two layers, and embedders link only the first:
+
+| Target | Contents | Notes |
+| --- | --- | --- |
+| `ezlang_core` | tokenizer, interpreter, VM, loader, `EzEngine`, `EzRuntime`, `EzHostIo`, `EzError` | no `argv`, no filesystem, no `std::cout`/`std::cin` |
+| `ezlang_cli` | `EzCli.cpp`, `std/StdIo.cpp`, `std/StdIoHost.cpp`, the platform stdin/stdout shim | for the `ezlang` executable only |
+
+`main.cpp` forwards to `ezcli::runMain` and is the only file that has to know
+about the CLI. Anything an embedder needs to override — source text, imports,
+capabilities, output, input — is a parameter of the engine API below.
+
 ### `EzEngineConfig`
 
 ```cpp
@@ -243,6 +256,7 @@ using EzNativeRegistrar = std::function<void(Interpreter&)>;
 struct EzEngineConfig {
     std::vector<EzNativeRegistrar> nativeRegistrars;
     EzImportResolver importResolver;
+    EzHostIo hostIo;
 };
 ```
 
@@ -251,11 +265,16 @@ struct EzEngineConfig {
 `importResolver` loads `# "path"` includes at compile time. See
 [Loader API](#loader-api) for the signature and the include-once rules.
 
+`hostIo` is the text I/O sink handed to every runtime this engine creates. It
+is empty by default, which makes the engine silent: PRINT pops its value and
+writes nothing, and no `sys-*` words are registered unless the host adds them.
+
 Typical use:
 
 ```cpp
 EzEngine engine(EzEngineConfig{
-    .nativeRegistrars = { registerStdIo }
+    .nativeRegistrars = { registerStdIo },
+    .hostIo = stdio_host::makeHostIo()
 });
 ```
 
@@ -272,11 +291,17 @@ public:
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program) const;
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
                                           const EzRuntimeLimits& limits) const;
+    [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
+                                          const EzRuntimeLimits& limits,
+                                          EzHostIo hostIo) const;
 
     void runInterpreted(const EzCompiledProgram& program,
                         const EzInterpreterSetup& extraSetup = {}) const;
+    void runInterpreted(const EzCompiledProgram& program, EzHostIo hostIo,
+                        const EzInterpreterSetup& extraSetup = {}) const;
 
     void runVm(const EzCompiledProgram& program) const;
+    void runVm(const EzCompiledProgram& program, EzHostIo hostIo) const;
 };
 ```
 
@@ -320,6 +345,36 @@ Behavior:
 Compiles the token stream to bytecode and runs the VM.
 
 This is currently a one-shot execution path, not the main embedding API.
+
+### `EzHostIo`
+
+Declared in [EzHostIo.h](/EzHostIo.h).
+
+```cpp
+struct EzHostIo {
+    std::function<void(const std::string&)> write;
+    std::function<std::optional<std::string>()> readLine;
+    std::function<bool()> isInteractive;
+
+    [[nodiscard]] bool hasWrite() const;
+    [[nodiscard]] bool hasReadLine() const;
+    void tryWrite(const std::string& text) const;
+    [[nodiscard]] std::optional<std::string> tryReadLine() const;
+    [[nodiscard]] bool interactive() const;
+};
+```
+
+Every callback is optional. `write` receives text with no newline appended
+(PRINT writes the value, then `"\n"` as a second call). `readLine` returns one
+line without its terminator, or `std::nullopt` at end of input. `isInteractive`
+lets a console host tell the runtime whether input is a person; the CLI uses it
+to decide about the `sys-read-*` words.
+
+The default-constructed `EzHostIo` is silent and reports no input, so an
+embedded runtime produces no output unless its host installs a sink.
+
+`stdio_host::makeHostIo(interactive)` in `std/StdIoHost.h` (shipped in
+`ezlang_cli`) returns the stdio-backed sink the `ezlang` executable uses.
 
 ## Runtime API
 
@@ -537,6 +592,24 @@ the existing environment rules, so const and parent-environment behavior is unch
 ```cpp
 runtime.setGlobalUserData("player", player, "Player");
 auto samePlayer = runtime.getGlobalUserData<Player>("player", "Player");
+```
+
+#### `setHostIo(...)` and `hostIo()`
+
+Installs or reads the runtime's text I/O sink.
+
+```cpp
+void setHostIo(EzHostIo hostIo);
+[[nodiscard]] const EzHostIo& hostIo() const;
+```
+
+Call it before `initialize()` so top-level PRINT output reaches the host. The
+sink is copied into the interpreter, so a later change on the `EzHostIo` object
+you passed is not seen; call `setHostIo` again instead.
+
+```cpp
+EzRuntime runtime = engine.createRuntime(program);
+runtime.setHostIo(EzHostIo{.write = [](const std::string& text) { log.append(text); }});
 ```
 
 #### `setRuntimeLimits(...)`

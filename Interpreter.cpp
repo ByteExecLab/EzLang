@@ -544,9 +544,16 @@ void Interpreter::registerCollectionWords() {
     });
 }
 
+void Interpreter::setHostIo(EzHostIo hostIo) {
+    m_hostIo = std::move(hostIo);
+}
+
+const EzHostIo& Interpreter::hostIo() const {
+    return m_hostIo;
+}
+
 void Interpreter::printVariant(const StackValue& value) {
-    std::visit(Utils::PrintVisitor{}, value);
-    std::cout << "";
+    m_hostIo.tryWrite(Utils::toDisplayString(value));
 }
 
 Token Interpreter::getCurrentToken() const {
@@ -766,9 +773,9 @@ void Interpreter::executePrint() {
         throw std::runtime_error("[ERROR]: Stack underflow for print operation");
     }
 
-    const StackValue v = m_stack.pop();   // or peek() if you like
+    const StackValue v = m_stack.pop();
     printVariant(v);
-    std::cout << std::endl;
+    m_hostIo.tryWrite("\n");
 }
 
 void Interpreter::executePush(const StackValue &value) {
@@ -793,37 +800,47 @@ void Interpreter::executeIntLiteral() {
 void Interpreter::executeTrace() {
     consume(TokenType::TRACE, "Expected Trace");
 
-    std::cout << "\n[TRACE] Current Stack State:\n";
-    std::cout << "-------------------------------------\n";
-    std::cout << std::left << std::setw(6) << "Index"
-              << std::setw(10) << "Type"
-              << "Value\n";
-    std::cout << "-------------------------------------\n";
+    std::string out;
+    auto put = [&out](const std::string& text) { out += text; };
+
+    put("\n[TRACE] Current Stack State:\n");
+    put("-------------------------------------\n");
+    put("Index     Type      Value\n");
+    put("-------------------------------------\n");
 
     const auto values = m_stack.getContents(); // safer than using pop()
 
     for (size_t i = 0; i < values.size(); ++i) {
-        const auto& val = values[i];
-        std::cout << std::left << std::setw(6) << i;
+        std::string row = std::to_string(i);
+        row.resize(std::max<size_t>(row.size(), 10), ' ');
+        out += row;
 
-        std::visit([]<typename T0>(T0&& v) {
+        std::visit([&out]<typename T0>(T0&& v) {
             using T = std::decay_t<T0>;
             if constexpr (std::is_same_v<T, int>) {
-                std::cout << std::setw(10) << "int" << v;
+                std::string type = "int";
+                type.resize(10, ' ');
+                out += type + std::to_string(v);
             } else if constexpr (std::is_same_v<T, std::string>) {
-                std::cout << std::setw(10) << "string" << '"' << v << '"';
+                std::string type = "string";
+                type.resize(10, ' ');
+                out += type + '"' + v + '"';
             }
-        }, val);
+        }, values[i]);
 
-        std::cout << '\n';
+        out += '\n';
     }
 
     if (values.empty()) {
-        std::cout << "[empty stack]\n";
+        put("[empty stack]\n");
     }
 
-    std::cout << "-------------------------------------\n";
-    std::cout << "Top of stack is at index: " << (values.empty() ? 0 : values.size() - 1) << "\n\n";
+    put("-------------------------------------\n");
+    put("Top of stack is at index: ");
+    put(std::to_string(values.empty() ? 0 : values.size() - 1));
+    put("\n\n");
+
+    m_hostIo.tryWrite(out);
 }
 
 void Interpreter::executeContinue() {
@@ -2656,6 +2673,7 @@ EzException Interpreter::makeRuntimeException(const std::string& message) {
 }
 
 void Interpreter::printRuntimeErrorContext(const size_t line, const size_t column) const {
+    // Errors belong to the host's error sink, never to script output.
     std::cerr << buildRuntimeErrorContext(line, column);
 }
 

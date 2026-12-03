@@ -19,17 +19,30 @@ namespace {
 
 EzRuntime::EzRuntime(const EzCompiledProgram& program,
                      std::vector<EzNativeRegistrar> registrars,
-                     EzRuntimeLimits limits)
+                     EzRuntimeLimits limits,
+                     EzHostIo hostIo)
     : m_program(program),
       m_globalEnv(std::make_shared<EzEnvironment>()),
       m_interpreter(m_program.tokens, Stack{}, m_program.source, m_program.moduleName, m_globalEnv, m_program.modules,
                     EzModuleVisibility{.imports = m_program.moduleImports, .exports = m_program.moduleExports}),
-      m_limits(std::move(limits)) {
+      m_limits(std::move(limits)),
+      m_hostIo(std::move(hostIo)) {
+    m_interpreter.setHostIo(m_hostIo);
+
     for (const auto& registrar : registrars) {
         registrar(m_interpreter);
     }
 
     applyRuntimeLimits();
+}
+
+void EzRuntime::setHostIo(EzHostIo hostIo) {
+    m_hostIo = std::move(hostIo);
+    m_interpreter.setHostIo(m_hostIo);
+}
+
+const EzHostIo& EzRuntime::hostIo() const {
+    return m_hostIo;
 }
 
 void EzRuntime::initialize() {

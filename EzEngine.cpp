@@ -192,15 +192,26 @@ EzCompiledProgram EzEngine::compile(const EzLoadedModule& root) const {
 }
 
 EzRuntime EzEngine::createRuntime(const EzCompiledProgram& program) const {
-    return EzRuntime(program, m_config.nativeRegistrars);
+    return EzRuntime(program, m_config.nativeRegistrars, EzRuntimeLimits{}, m_config.hostIo);
 }
 
 EzRuntime EzEngine::createRuntime(const EzCompiledProgram& program, const EzRuntimeLimits& limits) const {
-    return EzRuntime(program, m_config.nativeRegistrars, limits);
+    return EzRuntime(program, m_config.nativeRegistrars, limits, m_config.hostIo);
+}
+
+EzRuntime EzEngine::createRuntime(const EzCompiledProgram& program,
+                                  const EzRuntimeLimits& limits,
+                                  EzHostIo hostIo) const {
+    return EzRuntime(program, m_config.nativeRegistrars, limits, std::move(hostIo));
 }
 
 void EzEngine::runInterpreted(const EzCompiledProgram& program,const EzInterpreterSetup& extraSetup) const {
-    EzRuntime runtime = createRuntime(program);
+    runInterpreted(program, m_config.hostIo, extraSetup);
+}
+
+void EzEngine::runInterpreted(const EzCompiledProgram& program, EzHostIo hostIo,
+                              const EzInterpreterSetup& extraSetup) const {
+    EzRuntime runtime = createRuntime(program, EzRuntimeLimits{}, std::move(hostIo));
 
     if (extraSetup) {
         extraSetup(runtime.rawInterpreter());
@@ -210,7 +221,11 @@ void EzEngine::runInterpreted(const EzCompiledProgram& program,const EzInterpret
 }
 
 void EzEngine::runVm(const EzCompiledProgram& program) const {
+    runVm(program, m_config.hostIo);
+}
+
+void EzEngine::runVm(const EzCompiledProgram& program, EzHostIo hostIo) const {
     auto bytecode = compiler::compileToBytecode(program.tokens);
-    VM vm(std::move(bytecode));
+    VM vm(std::move(bytecode), std::move(hostIo));
     vm.run();
 }

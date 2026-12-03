@@ -11,6 +11,7 @@
 
 #include "EzEngine.h"
 #include "EzError.h"
+#include "EzHostIo.h"
 #include "Interpreter.h"
 
 struct EzRuntimeLimits {
@@ -33,7 +34,8 @@ class EzRuntime {
 public:
     EzRuntime(const EzCompiledProgram& program,
               std::vector<EzNativeRegistrar> registrars = {},
-              EzRuntimeLimits limits = {});
+              EzRuntimeLimits limits = {},
+              EzHostIo hostIo = {});
 
     void initialize();
     EzCallResult pcallInitialize();
@@ -82,6 +84,15 @@ public:
 
     void setRuntimeLimits(EzRuntimeLimits limits);
 
+    /**
+     * Installs the host's text I/O sink (output, input, interactivity).
+     *
+     * Call it before initialize() so top-level script output reaches the host.
+     * Without a sink the runtime writes nothing and installs no sys-* words.
+     */
+    void setHostIo(EzHostIo hostIo);
+    [[nodiscard]] const EzHostIo& hostIo() const;
+
     [[nodiscard]] bool hasWord(const std::string& name) const;
     [[nodiscard]] bool hasGlobal(const std::string& name) const;
     [[nodiscard]] StackValue getGlobal(const std::string& name) const;
@@ -109,6 +120,7 @@ private:
     Interpreter m_interpreter;
     bool m_initialized = false;
     EzRuntimeLimits m_limits;
+    EzHostIo m_hostIo;
 };
 
 #endif //EZLANG_EZRUNTIME_H

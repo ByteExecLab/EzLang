@@ -282,10 +282,38 @@ auto values = runtime.callWord("update", { StackValue{1}, StackValue{2} });
 auto protectedCall = runtime.pcallWord("tick");
 ```
 
+### Engine and CLI are separate libraries
+
+The build produces two libraries, and the split is the point:
+
+| Target | Contents | Link it when |
+| --- | --- | --- |
+| `ezlang_core` | tokenizer, interpreter, VM, loader, `EzEngine`, `EzRuntime`, `EzHostIo`, `EzError` | always — this is the embeddable engine |
+| `ezlang_cli` | argument parsing, filesystem imports, stdio wiring, error rendering | only for the `ezlang` executable |
+
+`ezlang_core` never parses `argv`, never opens a file, and never writes to
+`std::cout` or reads `std::cin`. `main.cpp` is a two-line forwarder to
+`ezcli::runMain`, so an embedder links `ezlang_core` alone and supplies the
+policy itself.
+
+Text I/O crosses the boundary through `EzHostIo`:
+
+```cpp
+EzHostIo io;
+io.write = [](const std::string& text) { my_log.append(text); };
+
+EzEngine engine(EzEngineConfig{.hostIo = io});
+```
+
+With no sink installed the engine is silent — PRINT pops its value and writes
+nothing — which is what an untrusted plugin host wants. See
+[`docs/EMBEDDING.md`](docs/EMBEDDING.md) for the full guide.
+
 ### Main Embedding Types
 
 - `EzEngine`: compiles source into a reusable program chunk
 - `EzRuntime`: owns one interpreter instance and keeps runtime state alive
+- `EzHostIo`: the host's output/input sink; empty by default, so the engine writes nothing
 - `EzEnvironment`: table-backed host and per-module environments, isolated per runtime by default
 - `EzRuntimeLimits`: instruction budget, max call depth, stack depth, table entry count, string size, aggregate allocation budget, and cancellation hook
 - `EzCallResult`: protected-call result with `ok`, `values`, and optional error
@@ -514,6 +542,7 @@ The CTest suite covers three layers:
 
 - `ezlang_embed_smoke` — the embedding surface end to end (modules, include-once, environments)
 - `ezlang_runtime_tests` — `EzRuntime` itself: `pcallInitialize`, `pcallWord`, `pcallWordInModule`, root-module call context, defining-module state, additive imports, ambiguous-import errors, state hygiene after a failed call, and every runtime limit (instruction budget, call depth, stack depth, table entries, string bytes, allocation budget, host cancellation), including a runaway script that must be stopped promptly
+- `ezlang_host_io_tests` — the host boundary: a runtime with no sink writes nothing, an installed `EzHostIo` receives PRINT and `sys-write*` output and feeds `sys-read-*`, and the CLI's `parseArgs`/`run` render usage and load errors with the right exit codes
 - `ezlang_embed_basic`, `ezlang_embed_modules`, `ezlang_embed_sandbox`, `ezlang_embed_values` — the runnable examples, which double as smoke tests
 
 `ezlang_runtime_tests` prints one line per case and a `passed/total` summary, so a failure names the behaviour that broke. Language-level tests are `.ez` scripts in `tests/` compared against their `.out` files — `table_reference.ez` pins the reference semantics above, `table_helpers.ez` the collection words, and `empty_literals.ez` the empty `[ ]` / `{ }` literals.

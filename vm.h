@@ -5,13 +5,14 @@
 #ifndef EZLANG_VM_H
 #define EZLANG_VM_H
 #include "bytecode.h"
+#include "EzHostIo.h"
 #include "Stack.h"
 #include "Utils.h"
 
 class VM {
 public:
-    explicit VM(BytecodeProgram program)
-    : m_program(std::move(program)) {}
+    explicit VM(BytecodeProgram program, EzHostIo hostIo = {})
+    : m_program(std::move(program)), m_hostIo(std::move(hostIo)) {}
 
     // Runs until HALT or end of code.
     void run();
@@ -23,6 +24,7 @@ private:
     
     BytecodeProgram m_program;
     Stack m_stack;
+    EzHostIo m_hostIo;
     std::size_t m_ip = 0; // instruction pointer
 };
 

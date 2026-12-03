@@ -3,17 +3,29 @@
 //
 
 #include "StdIo.h"
-#include "platform_io.h"
 #include "../Interpreter.h"
 #include "../Utils.h"
 
-#include <iostream>
+#include <cctype>
+#include <string>
+
+namespace {
+    /**
+     * Reads one line through the interpreter's host I/O sink.
+     *
+     * The words below never touch std::cin: a host that wants input installs
+     * an EzHostIo with a readLine callback, and one that does not gets nil.
+     */
+    std::optional<std::string> readLine(Interpreter& I) {
+        return I.hostIo().tryReadLine();
+    }
+}
 
 void registerStdIo(Interpreter &interpreter) {
     // Raw line -> string | nil
     interpreter.registerNativeWord("sys-read-line", 0,
         [](Interpreter& I) -> ControlSignal {
-            if (auto lineOpt = platform_io::read_line(); !lineOpt.has_value()) {
+            if (auto lineOpt = readLine(I); !lineOpt.has_value()) {
                 I.executePush(StackValue{std::monostate{}});
             } else {
                 I.executePush(StackValue{lineOpt.value()});
@@ -24,7 +36,7 @@ void registerStdIo(Interpreter &interpreter) {
     // line -> int | nil
     interpreter.registerNativeWord("sys-read-int", 0,
         [](Interpreter& I) -> ControlSignal {
-            const auto lineOpt = platform_io::read_line();
+            const auto lineOpt = readLine(I);
             if (!lineOpt) {
                 I.executePush(StackValue{std::monostate{}});
                 return ControlSignal::None;
@@ -57,7 +69,7 @@ void registerStdIo(Interpreter &interpreter) {
     // line -> float | nil
     interpreter.registerNativeWord("sys-read-float", 0,
         [](Interpreter& I) -> ControlSignal {
-            const auto lineOpt = platform_io::read_line();
+            const auto lineOpt = readLine(I);
             if (!lineOpt) {
                 I.executePush(StackValue{std::monostate{}});
                 return ControlSignal::None;
@@ -97,7 +109,7 @@ void registerStdIo(Interpreter &interpreter) {
             }
             StackValue v = st.pop();
             const std::string out = Utils::toDisplayString(v, false);
-            platform_io::write_string(out);
+            I.hostIo().tryWrite(out);
             return ControlSignal::None;
         });
 
@@ -110,8 +122,8 @@ void registerStdIo(Interpreter &interpreter) {
             }
             StackValue v = st.pop();
             const std::string out = Utils::toDisplayString(v, false);
-            platform_io::write_string(out);
-            platform_io::write_string("\n");
+            I.hostIo().tryWrite(out);
+            I.hostIo().tryWrite("\n");
             return ControlSignal::None;
         });
 }

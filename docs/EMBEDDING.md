@@ -2,7 +2,55 @@
 
 EzLang's host boundary is `EzEngine` + `EzRuntime`: compile a reusable `EzCompiledProgram`, create a runtime, register capabilities, initialize once, and call words as needed. The interpreter is the reference embedding backend; the VM is a separate one-shot execution path and does not yet have full module-environment parity.
 
-## 1. Minimal host
+## 0. What to link
+
+The build produces two libraries, and the split is the point:
+
+| Target | Contains | Link it when |
+| --- | --- | --- |
+| `ezlang_core` | the tokenizer, interpreter, VM, loader, `EzEngine`, `EzRuntime`, `EzHostIo` | always — this is the embeddable engine |
+| `ezlang_cli` | `EzCli.cpp`, `std/StdIo.cpp`, `std/StdIoHost.cpp`, the platform stdin/stdout shim | only for the `ezlang` command-line executable |
+
+`ezlang_core` never parses `argv`, never opens a file, and never writes to `std::cout` or reads `std::cin`. Every one of those is host policy that the embedder supplies:
+
+- **source text** — `engine.compile(source, moduleName)`, or an `EzImportResolver` for imports;
+- **capabilities** — `EzNativeRegistrar`s, for example your own I/O words;
+- **text I/O** — an `EzHostIo` sink (see section 1).
+
+The `ezlang` binary is `main.cpp` (a two-line forwarder) plus `ezlang_cli`. Nothing in the engine depends on the CLI, so an embedder can link `ezlang_core` alone.
+
+## 1. Host I/O: the engine is silent by default
+
+PRINT, TRACE and the `sys-write*` / `sys-read-*` words go through `EzHostIo`:
+
+```cpp
+struct EzHostIo {
+    std::function<void(const std::string&)> write;              // output, no newline added
+    std::function<std::optional<std::string>()> readLine;       // one line, nullopt at EOF
+    std::function<bool()> isInteractive;                        // for the CLI's policy
+};
+```
+
+A runtime built with no sink writes nothing and reads nothing — PRINT still pops its value, it just has nowhere to put it. That default is deliberate: an embedded plugin must not be able to print over the host's console.
+
+Install a sink either on the engine config (every runtime it creates) or on the runtime itself:
+
+```cpp
+EzHostIo io;
+io.write = [](const std::string& text) { my_log.append(text); };
+
+EzEngine engine(EzEngineConfig{.hostIo = io});
+auto runtime = engine.createRuntime(program);
+```
+
+```cpp
+EzRuntime runtime = engine.createRuntime(program);
+runtime.setHostIo(io);   // before initialize()
+```
+
+`sys-read-line`, `sys-read-int` and `sys-read-float` are only registered by `registerStdIo` (from `std/StdIo.h`, which lives in `ezlang_cli`); they call the sink's `readLine` and push `nil` at end of input. A host that wants input without the CLI registers its own words against its own source.
+
+## 2. Minimal host
 
 Include `EzEngine.h` and `EzRuntime.h`, then link `ezlang_core`.
 
@@ -29,7 +77,7 @@ A program can be compiled once and used to construct multiple independent runtim
 
 For the complete version with host functions and error handling, see [`embed_basic.cpp`](../examples/embed_basic.cpp).
 
-## 2. Host functions and values
+## 3. Host functions and values
 
 Prefer `registerHostFunction(name, arity, callback)` for ordinary native functions. Arguments arrive left-to-right as `std::vector<StackValue>`; returned values are pushed in vector order.
 
@@ -64,7 +112,7 @@ See [`embed_values.cpp`](../examples/embed_values.cpp).
 
 Use `registerNativeWord(...)` only when direct `Interpreter`/stack access is necessary. Native words are host capabilities available to every script module.
 
-## 3. Error handling
+## 4. Error handling
 
 - `compile(...)`, `initialize()`, `callWord(...)`, and `callWordInModule(...)` use throwing APIs; catch `EzException` for structured script failures.
 - `pcallInitialize()`, `pcallWord(...)`, and `pcallWordInModule(...)` return `EzCallResult` and are preferable at an untrusted-plugin boundary.
@@ -75,7 +123,7 @@ The host still owns policy: report the error, disable the plugin, retry with dif
 
 See [`embed_sandbox.cpp`](../examples/embed_sandbox.cpp).
 
-## 4. Sandboxing and cancellation
+## 5. Sandboxing and cancellation
 
 `EzRuntimeLimits` controls instruction count, nested word depth, stack depth, individual table size, individual string size, and aggregate allocation per call cycle.
 
@@ -95,7 +143,7 @@ Instruction and allocation counters reset before each initialize/call cycle. Can
 
 Resource limits do not automatically restrict host functions. Expose only the natives and userdata operations the script should be allowed to use. EzLang's embedded resolver performs no implicit disk access; filesystem resolution is installed explicitly by the CLI.
 
-## 5. Environments and sharing
+## 6. Environments and sharing
 
 Each runtime has a host/root `EzEnvironment` and one environment per module, with each module environment's `parent` pointing at the host environment.
 
@@ -110,7 +158,7 @@ Unqualified host calls (`callWord(...)`, `pcallWord(...)`) always start from the
 
 Two runtimes are isolated by default. To intentionally share host state, create one `shared_ptr<EzEnvironment>` and install it into both runtimes **before** initialization. Module-private bindings are not shared by that operation.
 
-## 6. Modules without filesystem access
+## 7. Modules without filesystem access
 
 Supply an `EzImportResolver` to map `(fromModule, importPath)` to source and a stable module name:
 
@@ -137,7 +185,7 @@ auto result = runtime.pcallWordInModule("counter.ez", "reads");
 
 See [`embed_modules.cpp`](../examples/embed_modules.cpp).
 
-## 7. Build and test the examples
+## 8. Build and test the examples
 
 ```bash
 cmake -S . -B build -DEZLANG_BUILD_EXAMPLES=ON

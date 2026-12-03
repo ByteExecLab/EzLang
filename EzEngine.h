@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "EzHostIo.h"
 #include "Loader.h"
 #include "Tokenizer.h"
 
@@ -30,6 +31,15 @@ using EzInterpreterSetup = std::function<void(Interpreter&)>;
 struct EzEngineConfig {
     std::vector<EzNativeRegistrar> nativeRegistrars;
     EzImportResolver importResolver;
+
+    /**
+     * Text I/O handed to every runtime this engine creates.
+     *
+     * Empty by default: the engine writes nothing and reads nothing, which is
+     * what an embedded host wants. A CLI installs the stdio sink here (or on
+     * the runtime it creates) so PRINT reaches the terminal.
+     */
+    EzHostIo hostIo;
 };
 
 class EzEngine {
@@ -40,10 +50,21 @@ public:
     [[nodiscard]] EzCompiledProgram compile(const EzLoadedModule& root) const;
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program) const;
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program, const EzRuntimeLimits& limits) const;
+    [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
+                                          const EzRuntimeLimits& limits,
+                                          EzHostIo hostIo) const;
 
     void runInterpreted(const EzCompiledProgram& program, const EzInterpreterSetup& extraSetup  = {}) const;
 
+    /**
+     * Runs the program on the interpreter with an explicit host I/O sink,
+     * ignoring the sink configured on the engine.
+     */
+    void runInterpreted(const EzCompiledProgram& program, EzHostIo hostIo,
+                        const EzInterpreterSetup& extraSetup = {}) const;
+
     void runVm(const EzCompiledProgram& program) const;
+    void runVm(const EzCompiledProgram& program, EzHostIo hostIo) const;
 
 private:
     EzEngineConfig m_config;

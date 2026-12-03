@@ -185,8 +185,7 @@ void VM::run() {
                 }
 
                 const auto v = m_stack.pop();
-                std::cout << Utils::toDisplayString(v);
-                std::cout << "\n";
+                m_hostIo.tryWrite(Utils::toDisplayString(v) + "\n");
                 ++m_ip;
                 break;
             }
