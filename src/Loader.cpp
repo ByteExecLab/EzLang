@@ -1,6 +1,6 @@
 #include "Loader.h"
 
-#include <fstream>
+#include <filesystem>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -38,17 +38,6 @@ namespace {
             .module = module, .line = line, .column = column,
             .snippet = snippet
         });
-    }
-
-    std::string readFileText(const std::filesystem::path& path) {
-        std::ifstream in(path);
-        if (!in) {
-            throwLoadError("Could not open source file: " + path.string(), path.string());
-        }
-
-        std::ostringstream out;
-        out << in.rdbuf();
-        return out.str();
     }
 
     std::vector<IncludeDirective> parseIncludeDirectives(EzModuleNode& module) {
@@ -164,7 +153,24 @@ namespace {
                     );
                 }
 
-                EzLoadedModule imported = m_resolver(module.moduleName, directive.importPath);
+                // A resolver that throws is refusing or failing to provide a
+                // module: report it at the directive that asked, so the host's
+                // own reason reaches the error with a position a host can show.
+                EzLoadedModule imported;
+                try {
+                    imported = m_resolver(module.moduleName, directive.importPath);
+                } catch (const EzException&) {
+                    throw;
+                } catch (const std::exception& e) {
+                    throwLoadError(
+                        e.what(),
+                        module.moduleName,
+                        directive.line,
+                        1,
+                        "    #" + std::string("\"") + directive.importPath + "\"\n    ^\n"
+                    );
+                }
+
                 if (imported.moduleName.empty()) {
                     throwLoadError(
                         "Import resolver returned an empty module name for: " + directive.importPath,
@@ -244,20 +250,7 @@ std::string expandIncludes(const EzLoadedModule& root, const EzImportResolver& r
     return output.str();
 }
 
-EzLoadedModule loadModuleFromFilesystem(const std::filesystem::path& path) {
-    const auto absPath = std::filesystem::absolute(path);
-    return EzLoadedModule{
-        .moduleName = absPath.string(),
-        .source = readFileText(absPath)
-    };
-}
-
-EzLoadedModule resolveModuleFromFilesystem(const std::string& fromModule, const std::string& importPath) {
+std::string resolveImportPath(const std::string& fromModule, const std::string& importPath) {
     const auto baseDir = std::filesystem::path(fromModule).parent_path();
-    const auto absPath = std::filesystem::absolute(baseDir / importPath);
-
-    return EzLoadedModule{
-        .moduleName = absPath.string(),
-        .source = readFileText(absPath)
-    };
+    return std::filesystem::absolute(baseDir / importPath).lexically_normal().string();
 }

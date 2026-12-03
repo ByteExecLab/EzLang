@@ -94,6 +94,99 @@ namespace {
         require(threw, "a failing resolver should throw EzException");
     }
 
+    void theHostSuppliesEveryModuleTheProgramNeeds() {
+        // The engine never opens anything: the root module's text comes from
+        // the host, and the resolver answers the import. Nothing on disk is
+        // consulted, so a program whose imports exist only in memory runs.
+        const std::unordered_map<std::string, std::string> modules = {
+            {"lib.ez", R"(
+word greeting 0
+    "hello"
+end
+)"}
+        };
+
+        std::string requestedFrom;
+        std::string requestedPath;
+
+        EzEngine engine(EzEngineConfig{
+            .importResolver = [&](const std::string& fromModule, const std::string& importPath) {
+                requestedFrom = fromModule;
+                requestedPath = importPath;
+
+                const auto it = modules.find(importPath);
+                if (it == modules.end()) {
+                    throw std::runtime_error("no such module: " + importPath);
+                }
+                return EzLoadedModule{.moduleName = importPath, .source = it->second};
+            }
+        });
+
+        EzRuntime runtime = engine.createRuntime(engine.compile(R"(#"lib.ez"
+greeting print
+)", "script.ez"));
+
+        const auto result = runtime.pcallRun();
+        require(result.ok, "a program whose imports the host serves should run");
+        require(requestedFrom == "script.ez",
+                "the resolver should be told which module is importing, got '" + requestedFrom + "'");
+        require(requestedPath == "lib.ez",
+                "the resolver should be given the path as written, got '" + requestedPath + "'");
+    }
+
+    void theHostCanRefuseAModule() {
+        // Refusing is how a sandbox keeps a script away from modules it should
+        // not reach, and the refusal arrives as a Load error at the directive.
+        EzEngine engine(EzEngineConfig{
+            .importResolver = [](const std::string&, const std::string& importPath) -> EzLoadedModule {
+                throw std::runtime_error("module '" + importPath + "' is not available here");
+            }
+        });
+
+        const EzError error = [&] {
+            try {
+                engine.compile("#\"secret.ez\"\n1 print\n", "sandboxed.ez");
+            } catch (const EzException& e) {
+                return e.error();
+            }
+            throw std::runtime_error("a refused import should fail compilation");
+        }();
+
+        require(error.phase == EzErrorPhase::Load,
+                std::string("a refused import should be a Load error, got ") + phaseName(error.phase));
+        require(error.module == "sandboxed.ez",
+                "the error should name the module that asked, got '" + error.module + "'");
+        require(error.line == 1, "the error should point at the directive line");
+        require(error.message.find("not available here") != std::string::npos,
+                "the host's own reason should reach the error, got '" + error.message + "'");
+    }
+
+    void aProgramWithoutImportsNeedsNoResolver() {
+        // An engine with no resolver is the default, and a program that imports
+        // nothing must still compile: the host is not obliged to provide one.
+        const EzCompiledProgram program = EzEngine{}.compile("1 print\n", "no_imports.ez");
+
+        require(program.moduleName == "no_imports.ez", "the program should keep its module name");
+        require(!program.tokens.empty(), "the program should have been tokenized");
+        require(program.modules.size() == 1, "there should be only the root module");
+    }
+
+    void theRootModuleNameIsWhatTheResolverSees() {
+        // A host that keys its store by bundle name, not by path, works the
+        // same way: the name it compiles under is the one imports arrive with.
+        std::string seenFrom;
+        EzEngine engine(EzEngineConfig{
+            .importResolver = [&seenFrom](const std::string& fromModule, const std::string&) {
+                seenFrom = fromModule;
+                return EzLoadedModule{.moduleName = "bundle:lib", .source = "1 print\n"};
+            }
+        });
+
+        (void)engine.compile(R"(#"lib")", "bundle:app");
+        require(seenFrom == "bundle:app",
+                "the resolver should see the host's own module name, got '" + seenFrom + "'");
+    }
+
     void tokenizeErrorsCarryLineAndColumn() {
         const EzError error = requireCompileError("\"unterminated\n", "lex.ez");
 
@@ -693,6 +786,10 @@ int main() {
         {"nativeWordFailuresCarryTheTraceToo", nativeWordFailuresCarryTheTraceToo},
         {"aSuccessfulCallLeavesNoTrace", aSuccessfulCallLeavesNoTrace},
         {"compileErrorsHaveNoTrace", compileErrorsHaveNoTrace},
+        {"theHostSuppliesEveryModuleTheProgramNeeds", theHostSuppliesEveryModuleTheProgramNeeds},
+        {"theHostCanRefuseAModule", theHostCanRefuseAModule},
+        {"aProgramWithoutImportsNeedsNoResolver", aProgramWithoutImportsNeedsNoResolver},
+        {"theRootModuleNameIsWhatTheResolverSees", theRootModuleNameIsWhatTheResolverSees},
         {"everyPhaseFillsTheSameFlatFields", everyPhaseFillsTheSameFlatFields},
         {"positionRendersModuleLineColumn", positionRendersModuleLineColumn},
         {"aPositionlessErrorStillNamesItsModule", aPositionlessErrorStillNamesItsModule},

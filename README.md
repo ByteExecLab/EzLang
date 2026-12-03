@@ -456,7 +456,10 @@ The module name a resolver returns is the deduplication key: returning the same 
 same file is what makes include-once work. A resolver that throws becomes a load error, and
 compiling an include with no resolver configured fails with a load error naming the directive.
 
-This keeps embedding safe and host-controlled instead of forcing direct disk access.
+There is no default resolver, so the engine itself never opens a file: source
+text for the root module comes from the host (`compile(source, name)`), and every
+import goes through the resolver. `ezlang` is just such a host — it reads files
+and resolves paths relative to the importing file, in `EzCli.cpp`.
 
 ### Module Scope, Exports, and Selective Imports
 

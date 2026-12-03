@@ -164,7 +164,10 @@ Two runtimes are isolated by default. To intentionally share host state, create 
 
 ## 7. Modules without filesystem access
 
-Supply an `EzImportResolver` to map `(fromModule, importPath)` to source and a stable module name:
+The engine has no file access of its own. `engine.compile(source, "script.ez")`
+takes source text you already have, and every `#"path"` or `import { ... } from
+"path"` inside it is answered by the `EzImportResolver` you supply — map
+`(fromModule, importPath)` to source and a stable module name:
 
 ```cpp
 EzEngine engine(EzEngineConfig{
@@ -175,7 +178,11 @@ EzEngine engine(EzEngineConfig{
 });
 ```
 
-The returned `moduleName` is the deduplication and environment identity. A module body executes once per runtime even in a diamond graph. Missing resolvers, resolver failures, empty names, and recursive includes are load errors.
+The returned `moduleName` is the deduplication and environment identity. A module body executes once per runtime even in a diamond graph. Missing resolvers, resolver failures, empty names, and recursive includes are load errors. There is no default resolver: an engine built without one compiles a program with no imports fine, and fails a program that has one with a load error naming the import.
+
+A resolver can refuse as well as fetch — this is the place to keep a sandboxed
+script away from modules it should not reach, and to serve source from a bundle,
+memory or the network instead of disk.
 
 Plain includes keep everything-visible behavior. `export { ... }` limits a module's public bindings; `import { ... } from "..."` selects only particular names. Multiple directives for the same module are additive, so a plain include after a selective import exposes the full export set.
 

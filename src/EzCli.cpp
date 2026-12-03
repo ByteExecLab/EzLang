@@ -1,8 +1,10 @@
 #include "EzCli.h"
 
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -14,6 +16,43 @@
 #include "std/StdIoHost.h"
 
 namespace {
+    /**
+     * The CLI is the host, so the CLI owns the disk.
+     *
+     * The engine hands over a module name and an import path and gets source
+     * text back; it never opens a file itself. Everything below is policy an
+     * embedder replaces with its own store.
+     */
+    EzLoadedModule loadSourceFile(const std::filesystem::path& path) {
+        const auto absPath = std::filesystem::absolute(path).lexically_normal();
+
+        std::ifstream in(absPath);
+        if (!in) {
+            throw EzException(EzError{
+                .phase = EzErrorPhase::Load,
+                .message = "Could not open source file: " + absPath.string(),
+                .module = absPath.string()
+            });
+        }
+
+        std::ostringstream text;
+        text << in.rdbuf();
+
+        return EzLoadedModule{
+            .moduleName = absPath.string(),
+            .source = text.str()
+        };
+    }
+
+    /**
+     * Resolves an import the way a command-line compiler does: relative to the
+     * importing file's own directory, so `#"../std/std_math.ez"` means what it
+     * says and a file's imports do not depend on the current directory.
+     */
+    EzLoadedModule resolveSourceImport(const std::string& fromModule, const std::string& importPath) {
+        return loadSourceFile(resolveImportPath(fromModule, importPath));
+    }
+
     const char* phaseToString(const EzErrorPhase phase) {
         switch (phase) {
             case EzErrorPhase::Load:     return "load";
@@ -148,14 +187,14 @@ namespace ezcli {
             const std::filesystem::path path = options.filename;
 
             // The CLI owns all disk access: the engine only ever sees source
-            // text handed to it by this resolver.
-            EzLoadedModule root = loadModuleFromFilesystem(path);
+            // text handed to it by these two functions.
+            EzLoadedModule root = loadSourceFile(path);
 
             const EzHostIo hostIo = stdio_host::makeHostIo();
 
             EzEngine engine(EzEngineConfig{
                 .nativeRegistrars = { registerStdIo },
-                .importResolver = resolveModuleFromFilesystem,
+                .importResolver = resolveSourceImport,
                 .hostIo = hostIo
             });
 

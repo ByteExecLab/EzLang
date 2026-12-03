@@ -387,8 +387,12 @@ struct EzEngineConfig {
 
 `nativeRegistrars` are applied to each runtime created by the engine.
 
-`importResolver` loads `# "path"` includes at compile time. See
-[Loader API](#loader-api) for the signature and the include-once rules.
+`importResolver` supplies every module a program imports, at compile time. The
+engine never opens a file, fetches a URL or interprets a path itself, so this is
+where a host decides what a script can reach: disk, a bundle, memory, a
+sandbox, a network. It is empty by default, and a program with imports then
+fails with a `Load` error naming the import. See [Loader API](#loader-api) for
+the signature and the include-once rules.
 
 `hostIo` is the text I/O sink handed to every runtime this engine creates. It
 is empty by default, which makes the engine silent: PRINT pops its value and
@@ -1023,13 +1027,40 @@ EzModuleGraph resolveModuleGraph(const EzLoadedModule& root, const EzImportResol
 
 std::string expandIncludes(const EzLoadedModule& root, const EzImportResolver& resolver);
 
-EzLoadedModule loadModuleFromFilesystem(const std::filesystem::path& path);
-
-EzLoadedModule resolveModuleFromFilesystem(const std::string& fromModule,
-                                           const std::string& importPath);
+/// The absolute path an import names, resolved against the importing module's
+/// directory. A convenience for a host whose modules are files; it reads
+/// nothing, so the host still supplies the source.
+std::string resolveImportPath(const std::string& fromModule, const std::string& importPath);
 ```
 
-Use this layer when the host wants to control how `# "..."` includes are resolved.
+**The host supplies every module, the root included.** The engine has no file
+access of its own: `EzEngine::compile(source, name)` takes source text the host
+already has, and every `#"path"` or `import { ... } from "path"` inside it goes
+to the `importResolver` on `EzEngineConfig`. There is no default resolver, so a
+program with imports compiled by an engine without one fails with a `Load`
+error naming the import — nothing is ever read from the current directory
+behind the host's back.
+
+```cpp
+EzEngineConfig config;
+
+// Serve modules from whatever the host has: a bundle, memory, a sandbox.
+config.importResolver = [&files](const std::string& fromModule,
+                                 const std::string& importPath) -> EzLoadedModule {
+    if (!files.allows(fromModule, importPath)) {
+        throw std::runtime_error("module '" + importPath + "' is not available here");
+    }
+    return EzLoadedModule{.moduleName = importPath, .source = files.read(importPath)};
+};
+
+EzEngine engine(config);
+EzRuntime runtime = engine.createRuntime(engine.compile(source, "script.ez"));
+```
+
+The bundled command-line front end is itself such a host: `ezlang` reads files
+with `std::ifstream` in `EzCli.cpp` and resolves imports with
+`resolveImportPath`, which is the only place in the project that decides what a
+path means.
 
 Rules:
 

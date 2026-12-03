@@ -115,16 +115,18 @@ EzCompiledProgram EzEngine::compile(const EzLoadedModule& root) const {
         throw;
     } catch (const std::exception& e) {
         // resolveModuleGraph failures are load errors; tokenizer failures are
-        // tokenize errors. Either way the host gets a structured EzError with
-        // the root module attached, never a bare std::runtime_error.
-        const auto* structured = dynamic_cast<const EzException*>(&e);
-        const EzErrorPhase phase = structured ? structured->error().phase : EzErrorPhase::Load;
+        // tokenize errors. Either way the host gets a structured EzError, never
+        // a bare std::runtime_error. A failure that already knows where it
+        // happened (a resolver's refusal, reported at the directive) is passed
+        // through; only a positionless one is given the root module.
+        if (const auto* structured = dynamic_cast<const EzException*>(&e)) {
+            throw;
+        }
 
         throw EzException(EzError{
-            .phase = phase,
+            .phase = EzErrorPhase::Load,
             .message = e.what(),
-            .module = root.moduleName, .line = 0, .column = 0,
-            .snippet = {}
+            .module = root.moduleName
         });
     }
 

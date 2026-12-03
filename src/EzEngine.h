@@ -30,6 +30,20 @@ using EzInterpreterSetup = std::function<void(Interpreter&)>;
 
 struct EzEngineConfig {
     std::vector<EzNativeRegistrar> nativeRegistrars;
+
+    /**
+     * Resolves `#"path"` and `import { ... } from "path"` for the compiler.
+     *
+     * Called with the importing module's name and the path as written, and
+     * returns that module's name and source text. The engine never opens a
+     * file, fetches a URL or knows what a path is: a host serves modules from
+     * disk, a bundle, memory, a sandbox or the network, and controls exactly
+     * which modules a script can reach.
+     *
+     * Empty by default, and a program that imports anything then fails with a
+     * Load error naming the import. A program with no imports compiles without
+     * one.
+     */
     EzImportResolver importResolver;
 
     /**
@@ -46,7 +60,22 @@ class EzEngine {
 public:
     explicit EzEngine(EzEngineConfig config = {});
 
+    /**
+     * Compiles source text the host already has.
+     *
+     * No loader is involved for the root module: this is the entry point for a
+     * host that keeps scripts in memory or generates them. Imports inside it
+     * still go through `importResolver`.
+     */
     [[nodiscard]] EzCompiledProgram compile(std::string source, std::string moduleName = "<memory>") const;
+
+    /**
+     * Compiles a root module the host has loaded itself.
+     *
+     * `root.moduleName` is what diagnostics report and what `importResolver`
+     * receives as `fromModule`, so it should be a name the host can resolve
+     * imports against — a path, a bundle key, whatever its store uses.
+     */
     [[nodiscard]] EzCompiledProgram compile(const EzLoadedModule& root) const;
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program) const;
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program, const EzRuntimeLimits& limits) const;
