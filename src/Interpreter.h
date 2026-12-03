@@ -117,6 +117,27 @@ struct WordDef {
     std::vector<Token> body;
     int arity = 0; // Number of stack arguments required
     std::string moduleName;
+
+    /**
+     * The source position of the `word` keyword.
+     *
+     * A definition made at the top level runs when the program starts, so its
+     * position is only used to name it. A definition made inside a call is
+     * reported when it is redefined, where the position is what tells a reader
+     * which definition is being replaced.
+     */
+    size_t line = 0;
+    size_t column = 0;
+
+    /**
+     * A nested definition is local to the call that made it.
+     *
+     * Set when `word` runs inside a call. Such a word is visible to the words
+     * that call defines, for as long as the call runs, and disappears with it.
+     * A top-level definition leaves this false: it belongs to the module and is
+     * visible everywhere.
+     */
+    bool isLocal = false;
 };
 
 struct EzModuleVisibility {
@@ -135,6 +156,17 @@ struct EzModuleRuntime {
     std::string source;
     EzEnvironmentPtr environment;
     std::unordered_map<std::string, WordDef> words;
+
+    /**
+     * Words defined while the program ran, by the call that defined them.
+     *
+     * A nested `word` is lexical: the words a call defines can see each other
+     * and the words of the call that defined that call, and nothing outside can
+     * see them. One entry per call, innermost last, and it goes away with the
+     * call — which is what makes a definition inside a word cost nothing after
+     * the word returns.
+     */
+    std::vector<std::unordered_map<std::string, WordDef>> localWords;
     std::unordered_set<std::string> exports;
     bool hasExportList = false;
     std::vector<EzModuleLink> imports;
@@ -496,6 +528,15 @@ private:
     [[nodiscard]] std::shared_ptr<EzModuleRuntime> currentModuleRuntime() const;
     [[nodiscard]] EzEnvironmentPtr currentModuleEnvironment() const;
     [[nodiscard]] const WordDef* findVisibleWord(const std::string& moduleName, const std::string& name) const;
+
+    /**
+     * A word defined by a call that is still running, innermost first.
+     *
+     * These are what makes a nested definition lexical: a word a call defines
+     * is visible to every word that call defines, and to the call's own body,
+     * without becoming part of the module.
+     */
+    [[nodiscard]] const WordDef* findLocalWord(const std::string& moduleName, const std::string& name) const;
     void findVisibleWords(const std::string& moduleName, const std::string& name,
                           std::unordered_set<std::string>& visited,
                           std::vector<const WordDef*>& results) const;

@@ -91,6 +91,11 @@ drop
 ### Words
 - define words with `word <name> <arity> ... end`
 - call words by name
+- a word defined at the top level belongs to its module and is collected before
+  the program runs, so a word may call one defined further down the file
+- a word defined inside a call belongs to that call: the call's other words can
+  use it, it shadows a module word of the same name while the call runs, and it
+  is gone when the call returns
 - host applications can call words directly through the runtime API
 
 ### Debugging
@@ -598,6 +603,8 @@ The CTest suite covers three layers:
 - qualified module access and richer module tooling
 
 ### Mid Term
+- closures: a word defined inside a call is lexical over *words*, not over the
+  call's `let` bindings, and does not survive the call
 - lexical locals in a finer grain than a block: `if`/`else` branches and loop
   bodies have their own scope, but a bare `{ ... }` group does not
 - closures / upvalues

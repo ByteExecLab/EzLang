@@ -1408,6 +1408,7 @@ void Interpreter::pushUserData(std::shared_ptr<void> handle, std::string typeNam
 }
 
 void Interpreter::executeWordDefinition() {
+    const Token wordToken = m_tokens[m_pos];
     consume(TokenType::WORD, "Expected 'word'");
 
     // name
@@ -1426,13 +1427,33 @@ void Interpreter::executeWordDefinition() {
     def.body  = std::move(body);
     def.arity = arity;
     def.moduleName = currentModuleName();
+    def.line = wordToken.line;
+    def.column = wordToken.column;
 
-    if (const auto module = currentModuleRuntime()) {
-        module->words[name] = std::move(def);
+    const auto module = currentModuleRuntime();
+    if (!module) {
+        throw std::runtime_error("[INTERPRETER][ERROR]: Word '" + name + "' has no module environment");
+    }
+
+    // Inside a call, `word` defines a word for that call. The definition is
+    // lexical: it is visible to the words this call defines and to the call
+    // itself, and it is gone when the call returns.
+    if (!module->localWords.empty()) {
+        def.isLocal = true;
+        module->localWords.back()[name] = std::move(def);
         return;
     }
 
-    throw std::runtime_error("[INTERPRETER][ERROR]: Word '" + name + "' has no module environment");
+    // At the top level it belongs to the module. Redefining is allowed and the
+    // last definition wins, but a program that defines the same word twice in
+    // one module is usually a mistake, so the earlier one is named.
+    if (const auto previous = module->words.find(name); previous != module->words.end()) {
+        std::cerr << "[WARNING]: word '" << name << "' redefined at " << def.moduleName
+                  << ":" << def.line << ":" << def.column
+                  << ", replacing the definition at line " << previous->second.line << "\n";
+    }
+
+    module->words[name] = std::move(def);
 }
 
 void Interpreter::executeIdentifier() {
@@ -2308,6 +2329,19 @@ ControlSignal Interpreter::invokeUserWord(const std::string& name, const WordDef
         pushFrame(name, frameSite.module, frameSite.line, frameSite.column);
         ++m_callDepth;
 
+        // A call is the scope of the words it defines: they can see each other
+        // and the definitions of the call that made this one, and they vanish
+        // with it.
+        module->localWords.emplace_back();
+        struct LeaveLocalWords {
+            std::shared_ptr<EzModuleRuntime> module;
+            ~LeaveLocalWords() {
+                if (module && !module->localWords.empty()) {
+                    module->localWords.pop_back();
+                }
+            }
+        } leaveLocalWords{module};
+
         try {
             const ControlSignal sig = executeBlock(def.body);
             --m_callDepth;
@@ -2562,6 +2596,21 @@ EzEnvironmentPtr Interpreter::globalEnvironment() const {
     return m_hostEnv ? m_hostEnv : m_globalEnv;
 }
 
+const WordDef* Interpreter::findLocalWord(const std::string& moduleName, const std::string& name) const {
+    const auto module = moduleRuntime(moduleName);
+    if (!module) {
+        return nullptr;
+    }
+
+    for (auto scope = module->localWords.rbegin(); scope != module->localWords.rend(); ++scope) {
+        if (const auto it = scope->find(name); it != scope->end()) {
+            return &it->second;
+        }
+    }
+
+    return nullptr;
+}
+
 const std::string& Interpreter::currentModuleName() const {
     return m_currentModuleName;
 }
@@ -2728,6 +2777,12 @@ const WordDef* Interpreter::findVisibleWord(const std::string& moduleName, const
     const auto module = moduleRuntime(moduleName);
     if (!module) {
         return nullptr;
+    }
+
+    // A word a running call defined shadows the module's words and imports, so
+    // a nested definition is lexical: it is found without becoming global.
+    if (const WordDef* local = findLocalWord(moduleName, name)) {
+        return local;
     }
 
     if (const auto own = module->words.find(name); own != module->words.end()) {

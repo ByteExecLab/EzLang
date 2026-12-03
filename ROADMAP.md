@@ -29,6 +29,8 @@ Open in M1:
 - [x] Real call frames for words in [`/D:/projects/tryit/ezlang/src/Interpreter.cpp`](D:/projects/tryit/ezlang/src/Interpreter.cpp): each word call gets an isolated frame that records its word and call site, `if`/`while` bodies get a block frame chained to the call they run in, and `let`/`set` semantics are explicit — `let` binds into one frame and refuses a rebind, `set` changes a local it can see and never falls back to a global.
 - [x] Variable lookup precedence for v1: the current call's locals (innermost block outward), then a word, then globals/imports by the module rules. Globals keep explicit syntax: `@name` reads, `value ! name` writes, so a local and a global of the same name never conflict.
 - [x] Public "call word" entrypoint for hosts: `pcallWord` / `callWord` (and the module forms) work before and after `initialize()`, check arity, return every value left on the stack in order, pass tables by reference, and report a failure against the word's module with no borrowed line or column. Pinned by four runtime tests and documented in `docs/EMBEDDING.md`.
+- [x] Lexical scope: `if`/`else` branches and loop bodies get their own block scope, and a `word` defined inside a call belongs to that call — visible to the call's other words, shadowing a module word while it runs, gone afterwards — instead of leaking into the module forever.
+- Closures stay out of scope: a nested definition is lexical over *words*, not over the defining call's `let` bindings, and does not outlive the call.
 - Keep current language surface mostly stable; do not add major new syntax until frame/local semantics are correct.
 
 ### M3. Embedding API v1

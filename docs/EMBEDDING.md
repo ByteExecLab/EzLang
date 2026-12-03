@@ -205,6 +205,12 @@ stack deeper than it found it.
 is spelled `! name`. A global is always read with `@name`, so a local and a
 global of the same name cannot conflict.
 
+A `word` defined while a call runs belongs to that call, not to the module: the
+call's other words can use it, it shadows a module word of the same name while
+the call runs, and it is gone when the call returns. `hasWord` and `pcallWord`
+on the host therefore see only the module's own words and its imports — a
+nested definition never becomes reachable from outside.
+
 An `if`/`else` branch and a `while` body get a frame of their own too
 (`FrameKind::Block`), which is what makes a block's `let` block-scoped without
 making a loop body forget the call it runs in: a body sees the enclosing call's

@@ -1143,6 +1143,25 @@ Call frames:
   falls back to a global: that is spelled `value ! name`
 - both need a value on the stack and say so when there is none
 
+Word scope:
+
+- a `word` at the top level belongs to its module and is visible everywhere in
+  that module and to everything it imports into
+- a `word` inside a call belongs to **that call**. It is visible to the body of
+  the call and to the other words that call defines, it shadows a module word of
+  the same name while the call runs, and it is gone when the call returns —
+  including when the call fails
+- a nested definition is not hoisted: a word defined later in the same body is
+  not callable earlier in that body
+- words are looked up local-call scopes innermost first, then the module's own
+  words, then visible imports, with the ambiguity rule above
+- a word is *not* lexical over variables: a nested definition does not capture
+  the call's `let` bindings. Calling it later reads the caller's own frame,
+  which is why a captured name is "unknown" rather than stale
+- top-level definitions are collected before the program runs, so a word may
+  call one defined further down the file; redefining a top-level word replaces
+  it and warns on stderr, naming both definitions
+
 Variable lookup precedence, highest first:
 
 1. the current call's own locals, innermost block frame outward

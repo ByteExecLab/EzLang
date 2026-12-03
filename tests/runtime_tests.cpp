@@ -699,6 +699,97 @@ end
                 "a repeated failure should also have no line");
     }
 
+    void aWordDefinedInACallIsLexicalAndDisappearsWithIt() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word maker 0
+    word inner 0
+        "inner" print
+    end
+    word outer 0
+        inner
+    end
+    outer
+end
+)", "lexical_nested.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "lexical_nested initialize");
+
+        // `inner` is visible to `outer`, which the same call defined, and the
+        // call runs cleanly...
+        requireOk(runtime.pcallWord("maker"), "maker");
+
+        // ...but `inner` was never part of the module, so a host cannot reach
+        // it once the call that defined it has returned.
+        require(!runtime.hasWord("inner"),
+                "a word defined inside a call must not survive the call");
+        const auto outside = runtime.pcallWord("inner");
+        require(!outside.ok, "a nested definition should not be callable afterwards");
+        require(outside.error.has_value(), "the failure should carry an error");
+        require(outside.error->message.find("Unknown word") != std::string::npos,
+                "the failure should say the word is unknown, got '" + outside.error->message + "'");
+    }
+
+    void aNestedDefinitionShadowsTheModuleOnlyWhileItsCallRuns() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word greet 0
+    "module"
+end
+word maker 0
+    word greet 0
+        "local"
+    end
+    greet
+end
+)", "lexical_shadow.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "lexical_shadow initialize");
+
+        // Inside the call the nested definition wins...
+        const auto inside = runtime.pcallWord("maker");
+        requireOk(inside, "maker");
+        require(requireString(inside.values.at(0), "maker") == "local",
+                "a nested definition should shadow the module word inside its call");
+
+        // ...and outside it the module's own word is untouched.
+        const auto outside = runtime.pcallWord("greet");
+        requireOk(outside, "greet");
+        require(requireString(outside.values.at(0), "greet") == "module",
+                "the module word should be unchanged after the call returned");
+    }
+
+    void aCallThatNeverDefinesAnythingPaysNothingForIt() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word plain 0
+    1
+end
+word nested 0
+    word made 0
+        2
+    end
+    made
+end
+)", "lexical_cost.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "lexical_cost initialize");
+
+        // The local-word scope of a call is opened and closed with it, however
+        // the call leaves: success, or a failure further down.
+        for (int i = 0; i < 3; ++i) {
+            requireOk(runtime.pcallWord("plain"), "plain");
+            const auto made = runtime.pcallWord("nested");
+            requireOk(made, "nested");
+            require(requireInt(made.values.at(0), "nested") == 2, "nested should return 2");
+        }
+
+        require(!runtime.hasWord("made"), "no nested definition should be left behind");
+    }
+
     void pcallInitializeIsIdempotent() {
         EzEngine engine;
         const auto program = engine.compile(R"(
@@ -1833,6 +1924,9 @@ int main() {
         {"pcallWordReportsUnknownWordAndModule", pcallWordReportsUnknownWordAndModule},
         {"pcallWordCarriesLocationAndSnippet", pcallWordCarriesLocationAndSnippet},
         {"pcallInitializeIsIdempotent", pcallInitializeIsIdempotent},
+        {"aWordDefinedInACallIsLexicalAndDisappearsWithIt", aWordDefinedInACallIsLexicalAndDisappearsWithIt},
+        {"aNestedDefinitionShadowsTheModuleOnlyWhileItsCallRuns", aNestedDefinitionShadowsTheModuleOnlyWhileItsCallRuns},
+        {"aCallThatNeverDefinesAnythingPaysNothingForIt", aCallThatNeverDefinesAnythingPaysNothingForIt},
         {"aHostCallIsAPublicEntrypoint", aHostCallIsAPublicEntrypoint},
         {"aHostCallReportsAnArityMismatchInsteadOfSilentlyLeakingArguments", aHostCallReportsAnArityMismatchInsteadOfSilentlyLeakingArguments},
         {"aHostCallTakesAndReturnsTablesByReference", aHostCallTakesAndReturnsTablesByReference},

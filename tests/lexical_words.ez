@@ -1,0 +1,21 @@
+; A word defined inside a call belongs to that call: its own words can see it,
+; the module cannot, and the module's word of the same name is untouched.
+
+word greet 0
+    "module" print
+end
+
+word maker 0
+    word greet 0
+        "local" print
+    end
+
+    word caller 0
+        greet
+    end
+
+    caller
+end
+
+maker
+greet
