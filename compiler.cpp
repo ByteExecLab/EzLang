@@ -10,12 +10,20 @@
 BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens) {
     BytecodeProgram program;
 
+    // Each instruction remembers which token produced it, so the VM can report
+    // a failure at the source position instead of only an opcode name.
+    const auto emit = [&program, &tokens](Instruction ins, const std::size_t tokenIndex) {
+        program.code.push_back(std::move(ins));
+        program.tokenIndex.push_back(tokenIndex);
+    };
+
+    std::size_t tokenIndex = 0;
     for (const auto & token : tokens) {
         switch (token.type) {
             // ---------------- Literals -----------------------
             case TokenType::INT_LITERAL: {
                 int v = std::get<int>(token.value);
-                program.code.emplace_back(OpCode::PUSH_INT, v);
+                emit(Instruction(OpCode::PUSH_INT, v), tokenIndex);
                 break;
             }
             case TokenType::FLOAT_LITERAL: {
@@ -23,13 +31,13 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens) {
                 program.constants.emplace_back(v);
                 const auto idx = static_cast<int32_t>(program.constants.size() - 1);
 
-                program.code.emplace_back(OpCode::PUSH_FLOAT, 0, idx);
+                emit(Instruction(OpCode::PUSH_FLOAT, 0, idx), tokenIndex);
 
                 break;
             }
             case TokenType::BOOL_LITERAL: {
                 int v = std::get<bool>(token.value);
-                program.code.emplace_back(OpCode::PUSH_BOOL, v);
+                emit(Instruction(OpCode::PUSH_BOOL, v), tokenIndex);
                 break;
             }
             case TokenType::STR_LITERAL: {
@@ -40,43 +48,51 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens) {
                 const auto idx = static_cast<int32_t>(program.constants.size() - 1);
 
                 // encode only the constant index in the instruction
-                program.code.emplace_back(OpCode::PUSH_STRING, /*argInt*/ 0, /*argIndex*/ idx);
+                emit(Instruction(OpCode::PUSH_STRING, /*argInt*/ 0, /*argIndex*/ idx), tokenIndex);
                 break;
             }
             // ------------------- Maths -----------------------
             case TokenType::ADD: {
-                program.code.emplace_back(OpCode::ADD);
+                emit(Instruction(OpCode::ADD), tokenIndex);
                 break;
             }
             case TokenType::SUB: {
-                program.code.emplace_back(OpCode::SUB);
+                emit(Instruction(OpCode::SUB), tokenIndex);
                 break;
             }
             case TokenType::MUL: {
-                program.code.emplace_back(OpCode::MUL);
+                emit(Instruction(OpCode::MUL), tokenIndex);
                 break;
             }
             case TokenType::DIV: {
-                program.code.emplace_back(OpCode::DIV);
+                emit(Instruction(OpCode::DIV), tokenIndex);
                 break;
             }
             case TokenType::MOD: {
-                program.code.emplace_back(OpCode::MOD);
+                emit(Instruction(OpCode::MOD), tokenIndex);
                 break;
             }
             // --------------------- PRINT ---------------------
             case TokenType::PRINT: {
-                program.code.emplace_back(OpCode::PRINT);
+                emit(Instruction(OpCode::PRINT), tokenIndex);
                 break;
             }
             default: {
-                throw EzRuntimeFailure(
-                    "compileToBytecode: unsupported token " + tokenTypeToString(token.type)
-                );
+                throw EzException(EzError{
+                    .phase = EzErrorPhase::Runtime,
+                    .message = "compileToBytecode: unsupported token " + tokenTypeToString(token.type),
+                    .location = EzSourceLocation{token.module, token.line, token.column},
+                    .snippet = {}
+                });
             }
         }
+
+        ++tokenIndex;
     }
 
+    // The trailing halt belongs to no token.
     program.code.emplace_back(OpCode::HLT);
+    program.tokenIndex.push_back(0);
+    program.tokens = tokens;
     return program;
 }

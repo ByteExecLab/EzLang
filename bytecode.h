@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Common.h"
+#include "Tokenizer.h"
 
 // Low-level instructions the VM understands
 enum class OpCode {
@@ -60,6 +61,21 @@ struct Instruction {
 struct BytecodeProgram {
     std::vector<Instruction> code;
     std::vector<StackValue>  constants;  // for strings/floats later
+
+    /**
+     * The source tokens the code was compiled from.
+     *
+     * The VM only uses them to report failures: a thrown error carries the
+     * module, line and column of the token that produced the failing
+     * instruction, which the bytecode itself does not record.
+     */
+    std::vector<Token> tokens;
+
+    /**
+     * Source position of each instruction, parallel to `code`. An entry is 0
+     * when the instruction has no token of its own (the trailing HLT).
+     */
+    std::vector<std::size_t> tokenIndex;
 };
 
 // Optional: stringify opcodes for debugging / errors

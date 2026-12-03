@@ -3,6 +3,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -299,6 +300,20 @@ public:
      * process or prints an error.
      */
     EzException makeRuntimeException(const std::string& message);
+
+    /**
+     * The same, at an explicit position.
+     *
+     * Used when the failing token is not the one the interpreter is looking
+     * at, for example the token that invoked the word that failed.
+     */
+    EzException makeRuntimeException(const std::string& message, const EzSourceLocation& location);
+
+    /**
+     * The source line and caret marker for a position, empty when there is no
+     * source to show.
+     */
+    [[nodiscard]] std::string snippetAt(const EzSourceLocation& location) const;
 
     bool hasWord(const std::string& name) const;
     std::vector<StackValue> callWord(const std::string& name, const std::vector<StackValue>& args = {});
@@ -2231,6 +2246,11 @@ private:
      * because a frame is a variable scope, while a trace entry is a call site.
      */
     std::vector<CallSite> m_callStack;
+    /**
+     * Where failures raised while a word runs should be reported, when that is
+     * not the token the interpreter is currently looking at.
+     */
+    std::optional<EzSourceLocation> m_reportLocation;
 
     std::unordered_map<std::string, NativeWord> m_nativeWords;
     size_t m_instructionBudget = std::numeric_limits<size_t>::max();

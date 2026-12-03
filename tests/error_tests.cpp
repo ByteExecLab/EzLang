@@ -333,12 +333,128 @@ ok
                     std::string("expected Runtime, got ") + phaseName(e.error().phase));
             require(e.error().location.module == "vm.ez",
                     "a VM failure should name the module, got '" + e.error().location.module + "'");
+            require(e.error().location.line == 1,
+                    "an unsupported token should be reported at line 1, got " +
+                    std::to_string(e.error().location.line));
+            require(e.error().location.column != 0, "an unsupported token should carry a column");
             return;
         } catch (const std::exception& e) {
             throw std::runtime_error("runVm threw a bare std::exception: " + std::string(e.what()));
         }
 
         throw std::runtime_error("the VM should reject an unsupported token");
+    }
+
+    void vmRuntimeFailuresCarryTheirSourceLine() {
+        EzEngine engine;
+        const auto program = engine.compile("1 2 +\n5 0 /\nprint", "vm_line.ez");
+
+        try {
+            engine.runVm(program);
+        } catch (const EzException& e) {
+            require(e.error().location.line == 2,
+                    "the division on line 2 should be blamed, got line " +
+                    std::to_string(e.error().location.line));
+            require(e.error().location.column == 6,
+                    "the division operator should be blamed, got column " +
+                    std::to_string(e.error().location.column));
+            require(e.error().message.find("Division by zero") != std::string::npos,
+                    "the message should say what went wrong, got '" + e.error().message + "'");
+            return;
+        }
+
+        throw std::runtime_error("the VM should have failed on the division by zero");
+    }
+
+    void vmTypeErrorsCarryTheirSourceLine() {
+        EzEngine engine;
+        const auto program = engine.compile("1 2 +\n\"x\" 3 -\nprint", "vm_types.ez");
+
+        try {
+            engine.runVm(program);
+        } catch (const EzException& e) {
+            require(e.error().location.line == 2,
+                    "the subtraction on line 2 should be blamed, got line " +
+                    std::to_string(e.error().location.line));
+            return;
+        }
+
+        throw std::runtime_error("the VM should have rejected the mismatched subtraction");
+    }
+
+    // ---------------------------------------------------------------------
+    // Host functions: the trace shows which script word was running.
+    // ---------------------------------------------------------------------
+
+    void hostFunctionFailuresCarryTheScriptTrace() {
+        EzEngine engine;
+        EzRuntime runtime = engine.createRuntime(engine.compile(R"(
+word leaf 0
+    host-explode
+end
+word branch 0
+    leaf
+end
+branch
+)", "host_trace.ez"));
+
+        runtime.registerHostFunction("host-explode", 0, [](const std::vector<StackValue>&) -> std::vector<StackValue> {
+            throw std::runtime_error("host said no");
+        });
+
+        const auto result = runtime.pcallInitialize();
+        require(!result.ok, "the host function should fail the program");
+        require(result.error.has_value(), "the failure should carry an EzError");
+
+        const EzError& error = *result.error;
+        require(error.phase == EzErrorPhase::Runtime,
+                std::string("expected Runtime, got ") + phaseName(error.phase));
+        require(error.location.line == 6,
+                "the failure should be positioned at the call to 'leaf' on line 6, got line " +
+                std::to_string(error.location.line));
+        require(error.message.find("host said no") != std::string::npos,
+                "the host's message should survive, got '" + error.message + "'");
+
+        require(error.trace.size() == 3,
+                "leaf, branch and the failing call should be on the trace, got " +
+                std::to_string(error.trace.size()));
+        require(error.trace.at(0).word == "host-explode",
+                "the innermost frame should be the host function, got '" + error.trace.at(0).word + "'");
+        require(error.trace.at(1).word == "leaf",
+                "the script word that called the host should follow, got '" + error.trace.at(1).word + "'");
+        require(error.trace.at(2).word == "branch",
+                "the outermost script word should be last, got '" + error.trace.at(2).word + "'");
+        require(error.trace.at(2).line == 8,
+                "the call to 'branch' should be recorded at line 8, got " +
+                std::to_string(error.trace.at(2).line));
+    }
+
+    void hostFunctionsThatReportStructureArePassedThrough() {
+        EzEngine engine;
+        EzRuntime runtime = engine.createRuntime(engine.compile(R"(
+word outer 0
+    host-fail-structured
+end
+outer
+)", "host_structured.ez"));
+
+        runtime.registerHostFunction("host-fail-structured", 0,
+            [](const std::vector<StackValue>&) -> std::vector<StackValue> {
+                throw EzException(EzError{
+                    .phase = EzErrorPhase::Runtime,
+                    .message = "host reported this itself",
+                    .location = EzSourceLocation{"host_side", 42, 7},
+                    .snippet = {}
+                });
+            });
+
+        const auto result = runtime.pcallInitialize();
+        require(!result.ok, "the host function should fail the program");
+        require(result.error->message == "host reported this itself",
+                "the host's own EzException should be kept as-is, got '" + result.error->message + "'");
+        require(result.error->location.line == 42,
+                "the host's own position should be kept, got line " +
+                std::to_string(result.error->location.line));
     }
 }
 
@@ -358,7 +474,11 @@ int main() {
         {"aSuccessfulCallLeavesNoTrace", aSuccessfulCallLeavesNoTrace},
         {"compileErrorsHaveNoTrace", compileErrorsHaveNoTrace},
         {"throwingEntryPointsThrowEzException", throwingEntryPointsThrowEzException},
-        {"vmFailuresAreStructuredErrors", vmFailuresAreStructuredErrors}
+        {"vmFailuresAreStructuredErrors", vmFailuresAreStructuredErrors},
+        {"vmRuntimeFailuresCarryTheirSourceLine", vmRuntimeFailuresCarryTheirSourceLine},
+        {"vmTypeErrorsCarryTheirSourceLine", vmTypeErrorsCarryTheirSourceLine},
+        {"hostFunctionFailuresCarryTheScriptTrace", hostFunctionFailuresCarryTheScriptTrace},
+        {"hostFunctionsThatReportStructureArePassedThrough", hostFunctionsThatReportStructureArePassedThrough}
     };
 
     size_t passed = 0;

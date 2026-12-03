@@ -213,7 +213,7 @@ void EzEngine::runVm(const EzCompiledProgram& program) const {
 void EzEngine::runVm(const EzCompiledProgram& program, EzHostIo hostIo) const {
     try {
         auto bytecode = compiler::compileToBytecode(program.tokens);
-        VM vm(std::move(bytecode), std::move(hostIo));
+        VM vm(std::move(bytecode), std::move(hostIo), program.moduleName);
         vm.run();
     } catch (const EzException&) {
         throw;

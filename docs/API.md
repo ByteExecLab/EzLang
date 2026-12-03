@@ -289,8 +289,15 @@ Each entry's `line`/`column` is the caller's position, i.e. where that word
 was called from. A host-initiated call (`pcallWord`) enters the trace with no
 line, because no script token invoked it. Compile phases leave `trace` empty.
 
-The trace is populated by the interpreter. The VM path and failures raised
-inside a host function report a position but no word stack.
+Every path fills it in. A host function that throws is converted inside the
+call, so the trace shows the script words that were running when the host
+failed. A host that throws its own `EzException` is passed through untouched,
+keeping its phase, position and snippet.
+
+A word's runtime error is reported at its call site: `location` and `snippet`
+point at the caller, and the failing token inside the body is the innermost
+trace frame. For a VM run, `location` is the token that produced the failing
+instruction.
 
 ### Error contract
 

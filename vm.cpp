@@ -11,6 +11,38 @@ void VM::advanceIP() {
     ++m_ip;
 }
 
+EzSourceLocation VM::locationAt(const std::size_t ip) const {
+    if (ip >= m_program.tokenIndex.size()) {
+        return EzSourceLocation{m_moduleName, 0, 0};
+    }
+
+    const std::size_t tokenIndex = m_program.tokenIndex[ip];
+    if (tokenIndex >= m_program.tokens.size()) {
+        return EzSourceLocation{m_moduleName, 0, 0};
+    }
+
+    const Token& token = m_program.tokens[tokenIndex];
+    return EzSourceLocation{token.module.empty() ? m_moduleName : token.module, token.line, token.column};
+}
+
+EzException VM::fail(const std::string& message) const {
+    // Operands are popped before the check in most opcodes, so the current
+    // instruction is the one to report; fall back to the previous one only
+    // when it has no token of its own.
+    EzSourceLocation location = locationAt(m_ip);
+
+    if (location.line == 0 && m_ip > 0) {
+        location = locationAt(m_ip - 1);
+    }
+
+    return EzException(EzError{
+        .phase = EzErrorPhase::Runtime,
+        .message = message,
+        .location = std::move(location),
+        .snippet = {}
+    });
+}
+
 void VM::run() {
     const auto& code = m_program.code;
 
@@ -25,7 +57,7 @@ void VM::run() {
             case OpCode::PUSH_FLOAT: {
                 const auto idx = ins.argIndex;
                 if (idx < 0 || static_cast<std::size_t>(idx) >= m_program.constants.size()) {
-                    throw EzRuntimeFailure("[VM]: Invalid constant index for PUSH_FLOAT");
+                    throw fail("[VM]: Invalid constant index for PUSH_FLOAT");
                 }
 
                 const StackValue& v = m_program.constants[static_cast<std::size_t>(idx)];
@@ -41,7 +73,7 @@ void VM::run() {
             case OpCode::PUSH_STRING: {
                 const auto idx = ins.argIndex;
                 if (idx < 0 || static_cast<std::size_t>(idx) >= m_program.constants.size()) {
-                    throw EzRuntimeFailure("[VM]: Invalid constant index for PUSH_STRING");
+                    throw fail("[VM]: Invalid constant index for PUSH_STRING");
                 }
 
                 const StackValue& v = m_program.constants[static_cast<std::size_t>(idx)];
@@ -69,7 +101,7 @@ void VM::run() {
                     }
                 }
                 else {
-                    throw EzRuntimeFailure("[VM]: Mismatched types for 'ADD' operation");
+                    throw fail("[VM]: Mismatched types for 'ADD' operation");
                 }
 
                 advanceIP();
@@ -93,7 +125,7 @@ void VM::run() {
                     }
                 }
                 else {
-                    throw EzRuntimeFailure("[VM]: Mismatched types for 'SUB' operation");
+                    throw fail("[VM]: Mismatched types for 'SUB' operation");
                 }
 
                 advanceIP();
@@ -118,7 +150,7 @@ void VM::run() {
                     }
                 }
                 else {
-                    throw EzRuntimeFailure("[VM]: Mismatched types for 'MUL' operation");
+                    throw fail("[VM]: Mismatched types for 'MUL' operation");
                 }
 
                 advanceIP();
@@ -130,7 +162,7 @@ void VM::run() {
 
                 // Division by 0
                 if (const double denom = Utils::toDouble(r_value); denom == 0.0) {
-                    throw EzRuntimeFailure("[VM]: Division by zero");
+                    throw fail("[VM]: Division by zero");
                 }
 
                 if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
@@ -148,7 +180,7 @@ void VM::run() {
                     }
                 }
                 else {
-                    throw EzRuntimeFailure("[VM]: Mismatched types for 'DIV' operation");
+                    throw fail("[VM]: Mismatched types for 'DIV' operation");
                 }
 
                 advanceIP();
@@ -161,7 +193,7 @@ void VM::run() {
 
                 // Mod by 0
                 if (const double denom = Utils::toDouble(r_value); denom == 0.0) {
-                    throw EzRuntimeFailure("[VM]: Division by zero");
+                    throw fail("[VM]: Division by zero");
                 }
 
                 if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
@@ -173,7 +205,7 @@ void VM::run() {
                     }
                 }
                 else {
-                    throw EzRuntimeFailure("[VM]: Mismatched types for 'MOD' operation");
+                    throw fail("[VM]: Mismatched types for 'MOD' operation");
                 }
 
                 advanceIP();
@@ -182,7 +214,7 @@ void VM::run() {
             // --------------------- PRINT ---------------------
             case OpCode::PRINT: {
                 if (m_stack.empty()) {
-                    throw EzRuntimeFailure("[VM]: Stack underflow on PRINT");
+                    throw fail("[VM]: Stack underflow on PRINT");
                 }
 
                 const auto v = m_stack.pop();
@@ -194,7 +226,7 @@ void VM::run() {
                 return;
             }
             default: {
-                throw EzRuntimeFailure(
+                throw fail(
                     std::string("[VM]: Unimplemented opcode: ") + toString(ins.op)
                 );
             }

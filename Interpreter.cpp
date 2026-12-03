@@ -1307,7 +1307,20 @@ void Interpreter::registerHostFunction(const std::string& name, const int arity,
 
         std::reverse(args.begin(), args.end());
 
-        const auto outputs = fn(args);
+        std::vector<StackValue> outputs;
+        try {
+            outputs = fn(args);
+        } catch (const EzException&) {
+            // The host already reported structure (it may have called back into
+            // the engine): keep its phase, position and trace.
+            throw;
+        } catch (const std::exception& e) {
+            // A host exception has no script position of its own. Report it
+            // here, inside the call, so the word call trace shows which script
+            // word was running when the host failed.
+            throw interpreter.makeRuntimeException(e.what());
+        }
+
         for (const auto& value : outputs) {
             st.push(value);
         }
@@ -1456,6 +1469,9 @@ void Interpreter::executeIdentifier() {
         return;
     }
 
+    // The cursor is still on the offending token here, so this position is
+    // exact; record it for the caller the way a nested block failure would.
+    m_errorPos = m_pos;
     throw std::runtime_error("[ERROR]: Unknown word '" + name + "'");
 }
 
@@ -2101,10 +2117,31 @@ ControlSignal Interpreter::invokeUserWord(const std::string& name, const WordDef
     // token before consuming it, which this function no longer sees.
     const auto previousErrorPos = m_errorPos;
 
-    const auto reportFailure = [&](const std::string& message) {
-        m_errorPos = previousErrorPos;
-        return makeRuntimeException(message);
+    // A failure this call raises itself points at the invoking token, so the
+    // error and its trace agree. `m_errorPos` is left alone: it may be a
+    // deliberate position recorded by the caller (an unbalanced `if`, say).
+    const auto invocationLocation = [&]() -> EzSourceLocation {
+        if (m_pos > 0) {
+            return locationAt(m_pos - 1);
+        }
+        return locationAt(m_pos);
     };
+
+    const auto reportFailure = [&](const std::string& message) {
+        return makeRuntimeException(message, invocationLocation());
+    };
+
+    // A failing host function raises its error from inside the native-word
+    // call, where the interpreter's cursor is on the body's tokens; point it
+    // at the word's own invocation instead.
+    const auto previousReportLocation = m_reportLocation;
+    m_reportLocation = invocationLocation();
+
+    struct RestoreReportLocation {
+        Interpreter& interpreter;
+        std::optional<EzSourceLocation> previous;
+        ~RestoreReportLocation() { interpreter.m_reportLocation = previous; }
+    } restoreReportLocation{*this, previousReportLocation};
 
     const auto module = moduleRuntime(moduleName);
     if (!module) {
@@ -2676,16 +2713,15 @@ EzException Interpreter::makeRuntimeException(const std::string& message) {
     std::string snippet;
 
     if (reportPos < m_tokens.size()) {
-        const Token& token = m_tokens[reportPos];
-        location.module = tokenModule(token, m_moduleName);
-        location.line = token.line;
-        location.column = token.column;
+        location = locationAt(reportPos);
+        snippet = snippetAt(location);
+    }
 
-        if (const auto moduleSource = m_moduleSources.find(location.module); moduleSource != m_moduleSources.end()) {
-            snippet = buildRuntimeErrorContext(moduleSource->second, token.line, token.column);
-        } else {
-            snippet = buildRuntimeErrorContext(token.line, token.column);
-        }
+    // A word being called reports against its invocation, not against whatever
+    // its body happens to be executing (a host function raises from inside).
+    if (m_reportLocation) {
+        location = *m_reportLocation;
+        snippet = snippetAt(location);
     }
 
     m_errorPos = static_cast<size_t>(-1);
@@ -2697,6 +2733,30 @@ EzException Interpreter::makeRuntimeException(const std::string& message) {
         .snippet = std::move(snippet),
         .trace = callTrace()
     });
+}
+
+EzException Interpreter::makeRuntimeException(const std::string& message, const EzSourceLocation& location) {
+    m_errorPos = static_cast<size_t>(-1);
+
+    return EzException(EzError{
+        .phase = EzErrorPhase::Runtime,
+        .message = message,
+        .location = location,
+        .snippet = snippetAt(location),
+        .trace = callTrace()
+    });
+}
+
+std::string Interpreter::snippetAt(const EzSourceLocation& location) const {
+    if (location.line == 0) {
+        return {};
+    }
+
+    if (const auto moduleSource = m_moduleSources.find(location.module); moduleSource != m_moduleSources.end()) {
+        return buildRuntimeErrorContext(moduleSource->second, location.line, location.column);
+    }
+
+    return buildRuntimeErrorContext(location.line, location.column);
 }
 
 EzSourceLocation Interpreter::locationAt(const size_t pos) const {

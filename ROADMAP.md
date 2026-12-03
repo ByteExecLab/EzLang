@@ -17,8 +17,10 @@
 
 - [x] `EzError::trace`: runtime failures record the words that were running, innermost first, with each word's module, line and column. `CallScope` keeps the stack balanced through unwinding, and `ezcli` prints it as a `Trace:` block. Compile phases leave it empty.
 
+- [x] The trace and the position reach the other two paths. The bytecode compiler records each instruction's token, so a VM failure names the line and column that produced it; and a host function that throws is converted inside the call, so the trace shows which script word was running when the host failed. A host that throws its own `EzException` keeps its phase, position and snippet untouched.
+
 Open in M1:
-- The trace stops at the interpreter: the VM path and host functions entered directly through `EzEngine` report a position but no word stack yet.
+- A word's runtime error is reported at its call site, not at the failing token inside its body. The exact token is on the trace's innermost frame, but the `location` field and snippet point at the caller. Deciding which one hosts should read first is still open.
 - `Interpreter::printRuntimeErrorContext` still writes to `std::cerr` directly; it is not part of the script output path, but a host that wants its errors elsewhere has to re-render `EzError` itself.
 
 ### M2. Proper Runtime Semantics

@@ -163,8 +163,11 @@ end
         requireError(failure, "Unknown word 'missing-word'", "pcallWord boom");
         require(failure.error->location.module == "pcall_location.ez",
                 "runtime error should name the module it came from");
-        require(failure.error->location.line == 6,
-                "runtime error should point at the failing line, got " +
+        // `boom` is called from the top level on line 7, and the unknown word
+        // it contains is on line 6. The error points at the call, so the line
+        // a reader sees is the one that ran, not the body's.
+        require(failure.error->location.line == 7,
+                "runtime error should point at the calling line, got " +
                 std::to_string(failure.error->location.line));
         require(!failure.error->snippet.empty(), "runtime error should carry a source snippet");
     }
