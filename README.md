@@ -61,6 +61,19 @@ For runnable examples covering basic calls, in-memory modules, sandboxing, table
 - tables
 - userdata
 
+Tables are **reference values**. `dup`, `let`, `set`, `@name` and passing a table to a
+word all copy the *reference*, not the table: every copy points at the same table, so
+writing through one is visible through the others. Use `table-copy` when you want a
+separate table (its entries are new, its values are still shared).
+
+```ezlang
+[ 1 2 ]
+dup 0 9 table-set       ; writes through the shared table
+dup 0 table-get print   ; 9
+dup 1 table-get print   ; 2 — both stack items are the same table
+drop
+```
+
 ### Variables
 - per-module environments, each chained to a shared host/root environment
 - `value var name` declares a module-local global and stores `value` in it, so `0 var x` is the same as `0 ! x`
@@ -178,7 +191,12 @@ Built-in collection words:
 | `table-len` | `( table -- int )` | counts all entries |
 | `table-has` | `( table key -- bool )` | key may be `int` or `string` |
 | `table-keys` | `( table -- array )` | keys sorted ints first, then strings |
+| `table-values` | `( table -- array )` | values in the same order `table-keys` uses |
+| `table-get` | `( table key -- value )` | key may be `int` or `string`; missing key yields `nil` |
+| `table-set` | `( table key value -- table )` | key may be `int` or `string`; adds or replaces |
 | `table-del` | `( table key -- table )` | idempotent |
+| `table-copy` | `( table -- table )` | shallow copy: new entries, shared values |
+| `table-merge` | `( table other -- table )` | copies `other`'s entries into `table`; `other` wins on a shared key |
 
 Example:
 
@@ -192,7 +210,22 @@ drop
 { "name" "EzLang" }
 dup "name" table-has print   ; 1
 dup table-keys array-len print drop
+
+; table-get / table-set work on any key type, so one word serves arrays and structs
+{ "name" "EzLang" "year" 2026 }
+dup "year" table-get print      ; 2026
+dup "version" 1 table-set
+dup "version" table-get print   ; 1
+drop
+
+; merge and copy
+{ "a" 1 }
+{ "b" 2 }
+table-merge table-len print     ; 2
 ```
+
+An empty literal is a table too: `[ ]` gives an empty table you can push into,
+and `{ }` gives an empty struct.
 
 ## Standard Library
 
@@ -452,7 +485,7 @@ The CTest suite covers three layers:
 - `ezlang_runtime_tests` — `EzRuntime` itself: `pcallInitialize`, `pcallWord`, `pcallWordInModule`, state hygiene after a failed call, and every runtime limit (instruction budget, call depth, stack depth, table entries, string bytes, allocation budget, host cancellation), including a runaway script that must be stopped promptly
 - `ezlang_embed_basic`, `ezlang_embed_modules`, `ezlang_embed_sandbox`, `ezlang_embed_values` — the runnable examples, which double as smoke tests
 
-`ezlang_runtime_tests` prints one line per case and a `passed/total` summary, so a failure names the behaviour that broke. Language-level tests are `.ez` scripts in `tests/` compared against their `.out` files.
+`ezlang_runtime_tests` prints one line per case and a `passed/total` summary, so a failure names the behaviour that broke. Language-level tests are `.ez` scripts in `tests/` compared against their `.out` files — `table_reference.ez` pins the reference semantics above, `table_helpers.ez` the collection words, and `empty_literals.ez` the empty `[ ]` / `{ }` literals.
 
 ---
 

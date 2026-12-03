@@ -84,6 +84,14 @@ Notes:
 - Arrays and structs are now one runtime type internally: `EzTable`
 - Tables are shared through `std::shared_ptr`
 - Userdata is also shared through `std::shared_ptr`
+- A table value is a **reference**: `dup`, `let`, `set`, `@name`, `table-get` and a
+  word argument all copy the `shared_ptr`, so script and host see the same table.
+  Writing through one copy is visible through the others. `table-copy` makes a new
+  table whose entries are independent (its values are still shared); `table-merge`
+  likewise copies the entries, not the values.
+- A host holding an `EzTablePtr` from `getGlobal` or a call result keeps observing
+  later script writes to that table; take a `table-copy` (or copy the map yourself)
+  if you need a snapshot.
 
 ### `EzTable`
 
@@ -639,6 +647,32 @@ Throws if:
 
 - the value is not userdata
 - the type name does not match
+
+### Collection Words
+
+`Interpreter` registers these table words in `registerCollectionWords()`; they are
+available to every runtime without host setup.
+
+| Word | Stack effect | Notes |
+| --- | --- | --- |
+| `array-push` | `( table value -- table )` | appends at the next integer key |
+| `array-pop` | `( table -- value )` | errors on an empty array |
+| `array-del` | `( table index -- table )` | idempotent |
+| `table-len` | `( table -- int )` | counts all entries |
+| `table-has` | `( table key -- bool )` | key may be `int` or `string` |
+| `table-keys` | `( table -- array )` | ints ascending, then strings |
+| `table-values` | `( table -- array )` | values in `table-keys` order |
+| `table-get` | `( table key -- value )` | missing key yields `nil` |
+| `table-set` | `( table key value -- table )` | adds or replaces; either key type |
+| `table-del` | `( table key -- table )` | idempotent |
+| `table-copy` | `( table -- table )` | shallow: new entries, shared values |
+| `table-merge` | `( table other -- table )` | `other` wins on a shared key |
+
+They are ordinary native words, so they run inside the host's runtime limits:
+`table-set`, `table-merge`, `table-copy` and `table-values` charge the allocation
+budget for the entries they add, and `table-set`, `table-copy`, `table-values` and
+`table-merge` are bounded by `maxTableEntries`. Replacing an existing key allocates
+nothing.
 
 ## Loader API
 

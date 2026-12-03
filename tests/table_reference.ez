@@ -1,0 +1,26 @@
+; Tables are reference values: copying a value copies the reference, not the table.
+[ 1 2 ]
+dup 0 9 table-set       ; writes through the shared table
+dup 0 table-get print   ; 9
+dup 1 table-get print   ; 2 — the same table, not a copy
+drop
+
+; A table passed to a word is the same reference, so the word can change it.
+word setSlot 1
+    0 7 table-set
+    drop
+end
+
+[ 5 ]
+dup setSlot
+dup 0 table-get print   ; 7
+drop
+
+; table-copy gives an independent table: a write there does not reach the original.
+[ 1 2 ]
+dup table-copy
+dup 0 99 table-set
+dup 0 table-get print   ; 99 (the copy)
+drop
+0 table-get print       ; 1 (the original)
+drop

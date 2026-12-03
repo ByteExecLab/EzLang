@@ -716,6 +716,288 @@ end
     }
 
     // ---------------------------------------------------------------------
+    // Table helpers: new words, limit accounting, error paths.
+    // ---------------------------------------------------------------------
+
+    void tableHelpersRoundTrip() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word getKey 2
+    table-get
+end
+word setKey 3
+    table-set
+end
+word allValues 1
+    table-values
+end
+word copyOf 1
+    table-copy
+end
+word mergeInto 2
+    table-merge
+end
+)", "table_helpers_roundtrip.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "table helper initialize");
+
+        auto table = std::make_shared<EzTable>();
+        table->entries[EzTableKey{std::string("name")}] = std::make_shared<StackValue>(std::string("ez"));
+        table->entries[EzTableKey{2}] = std::make_shared<StackValue>(2);
+
+        const auto setInt = runtime.pcallWord("setKey",
+            {StackValue{EzTablePtr(table)}, StackValue{7}, StackValue{70}});
+        requireOk(setInt, "table-set int key");
+        require(setInt.values.size() == 1, "table-set should leave one value (the table)");
+        require(requireInt(*table->entries.at(EzTableKey{7}), "set int key") == 70,
+                "table-set should store under an int key");
+
+        const auto setString = runtime.pcallWord("setKey",
+            {StackValue{EzTablePtr(table)}, StackValue{std::string("year")}, StackValue{2026}});
+        requireOk(setString, "table-set string key");
+        require(requireInt(*table->entries.at(EzTableKey{std::string("year")}), "set string key") == 2026,
+                "table-set should store under a string key");
+
+        const auto name = runtime.pcallWord("getKey",
+            {StackValue{EzTablePtr(table)}, StackValue{std::string("name")}});
+        requireOk(name, "table-get string key");
+        require(requireString(name.values.at(0), "table-get string key") == "ez",
+                "table-get should return the stored string");
+
+        const auto index = runtime.pcallWord("getKey", {StackValue{EzTablePtr(table)}, StackValue{2}});
+        requireOk(index, "table-get int key");
+        require(requireInt(index.values.at(0), "table-get int key") == 2,
+                "table-get should accept an int key");
+
+        const auto missing = runtime.pcallWord("getKey",
+            {StackValue{EzTablePtr(table)}, StackValue{std::string("absent")}});
+        requireOk(missing, "table-get of a missing key should not fail");
+        require(std::holds_alternative<std::monostate>(missing.values.at(0)),
+                "table-get of a missing key should yield nil");
+
+        const auto badKey = runtime.pcallWord("getKey", {StackValue{EzTablePtr(table)}, StackValue{2.5}});
+        requireError(badKey, "expected int or string key", "table-get with a float key");
+
+        const auto emptyValues = runtime.pcallWord("allValues", {StackValue{EzTablePtr(std::make_shared<EzTable>())}});
+        requireOk(emptyValues, "table-values of an empty table");
+        require(requireTable(emptyValues.values.at(0), "table-values empty")->entries.empty(),
+                "table-values of an empty table should be empty");
+    }
+
+    void tableValuesFollowKeyOrder() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word values 1
+    table-values
+end
+word keys 1
+    table-keys
+end
+)", "table_helpers_order.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "table order initialize");
+
+        const auto table = std::make_shared<EzTable>();
+        table->entries[EzTableKey{std::string("b")}] = std::make_shared<StackValue>(20);
+        table->entries[EzTableKey{1}] = std::make_shared<StackValue>(11);
+        table->entries[EzTableKey{std::string("a")}] = std::make_shared<StackValue>(10);
+        table->entries[EzTableKey{0}] = std::make_shared<StackValue>(1);
+
+        const auto values = runtime.pcallWord("values", {StackValue{EzTablePtr(table)}});
+        requireOk(values, "table-values");
+        const auto valueTable = requireTable(values.values.at(0), "table-values");
+        require(valueTable->entries.size() == 4, "table-values should return every entry");
+        require(requireInt(*valueTable->entries.at(EzTableKey{0}), "values[0]") == 1 &&
+                requireInt(*valueTable->entries.at(EzTableKey{1}), "values[1]") == 11 &&
+                requireInt(*valueTable->entries.at(EzTableKey{2}), "values[2]") == 10 &&
+                requireInt(*valueTable->entries.at(EzTableKey{3}), "values[3]") == 20,
+                "table-values must follow table-keys order: ints ascending, then strings");
+
+        const auto keyValues = runtime.pcallWord("keys", {StackValue{EzTablePtr(table)}});
+        requireOk(keyValues, "table-keys");
+        const auto keyTable = requireTable(keyValues.values.at(0), "table-keys");
+        require(requireInt(*keyTable->entries.at(EzTableKey{0}), "keys[0]") == 0 &&
+                requireInt(*keyTable->entries.at(EzTableKey{1}), "keys[1]") == 1,
+                "table-keys should list integer keys first");
+    }
+
+    void tableCopyIsShallow() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word copyOf 1
+    table-copy
+end
+word setKey 3
+    table-set
+end
+)", "table_helpers_copy.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "table copy initialize");
+
+        const auto original = std::make_shared<EzTable>();
+        original->entries[EzTableKey{0}] = std::make_shared<StackValue>(1);
+        original->entries[EzTableKey{std::string("k")}] = std::make_shared<StackValue>(7);
+
+        const auto copied = runtime.pcallWord("copyOf", {StackValue{EzTablePtr(original)}});
+        requireOk(copied, "table-copy");
+        const auto copy = requireTable(copied.values.at(0), "table-copy");
+        require(copy != original, "table-copy should return a different table");
+        require(copy->entries.size() == original->entries.size(), "table-copy should keep every entry");
+
+        // Writing through the copy must not touch the original's entry slots.
+        requireOk(runtime.pcallWord("setKey", {StackValue{EzTablePtr(copy)}, StackValue{0}, StackValue{99}}),
+                  "table-set on the copy");
+        require(requireInt(*original->entries.at(EzTableKey{0}), "original[0]") == 1,
+                "a shallow copy must not alias the original's entry slots");
+        require(copy->entries.at(EzTableKey{std::string("k")}) == original->entries.at(EzTableKey{std::string("k")}),
+                "a shallow copy shares the values themselves");
+    }
+
+    void tableMergeCombinesEntries() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word mergeInto 2
+    table-merge
+end
+)", "table_helpers_merge.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "table merge initialize");
+
+        const auto left = std::make_shared<EzTable>();
+        left->entries[EzTableKey{0}] = std::make_shared<StackValue>(1);
+        left->entries[EzTableKey{std::string("k")}] = std::make_shared<StackValue>(1);
+
+        const auto right = std::make_shared<EzTable>();
+        right->entries[EzTableKey{std::string("k")}] = std::make_shared<StackValue>(5);
+        right->entries[EzTableKey{std::string("j")}] = std::make_shared<StackValue>(6);
+
+        const auto merged = runtime.pcallWord("mergeInto", {StackValue{EzTablePtr(left)}, StackValue{EzTablePtr(right)}});
+        requireOk(merged, "table-merge");
+        const auto result = requireTable(merged.values.at(0), "table-merge");
+        require(result == left, "table-merge should return the left-hand table");
+        require(result->entries.size() == 3, "table-merge should union the keys");
+        require(requireInt(*result->entries.at(EzTableKey{std::string("k")}), "merged k") == 5,
+                "table-merge should let the right-hand table win on a shared key");
+        require(requireInt(*result->entries.at(EzTableKey{std::string("j")}), "merged j") == 6,
+                "table-merge should copy keys only the right-hand table has");
+        require(right->entries.size() == 2, "table-merge must not modify the right-hand table");
+    }
+
+    void tableHelpersRespectLimits() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word setKey 3
+    table-set
+end
+word copyOf 1
+    table-copy
+end
+word valuesOf 1
+    table-values
+end
+)", "table_helpers_limits.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, EzRuntimeLimits{
+            .instructionBudget = 1000,
+            .maxCallDepth = 32,
+            .cancelRequested = {},
+            .maxStackDepth = 64,
+            .maxTableEntries = 2,
+            .maxStringBytes = 1024,
+            .maxAllocationBudget = 1000
+        });
+        requireOk(runtime.pcallInitialize(), "table limits initialize");
+
+        const auto full = std::make_shared<EzTable>();
+        full->entries[EzTableKey{0}] = std::make_shared<StackValue>(1);
+        full->entries[EzTableKey{1}] = std::make_shared<StackValue>(2);
+
+        requireError(runtime.pcallWord("setKey",
+                      {StackValue{EzTablePtr(full)}, StackValue{std::string("new")}, StackValue{3}}),
+                     "table entry limit exceeded",
+                     "table-set adding a key to a full table");
+
+        // Replacing an existing key allocates nothing and must still work.
+        requireOk(runtime.pcallWord("setKey", {StackValue{EzTablePtr(full)}, StackValue{0}, StackValue{3}}),
+                  "table-set replacing an existing key in a full table");
+
+        // The limit bounds the size of a single table, so copying a table that
+        // already sits at the limit is fine; one entry more is not.
+        requireOk(runtime.pcallWord("copyOf", {StackValue{EzTablePtr(full)}}),
+                  "table-copy of a table that fits the limit");
+        const auto oversized = std::make_shared<EzTable>();
+        for (int i = 0; i < 3; ++i) {
+            oversized->entries[EzTableKey{i}] = std::make_shared<StackValue>(i);
+        }
+        requireError(runtime.pcallWord("copyOf", {StackValue{EzTablePtr(oversized)}}),
+                     "table entry limit exceeded",
+                     "table-copy of a table larger than the limit");
+        requireError(runtime.pcallWord("valuesOf", {StackValue{EzTablePtr(oversized)}}),
+                     "table entry limit exceeded",
+                     "table-values of a table larger than the limit");
+    }
+
+    // ---------------------------------------------------------------------
+    // Empty literals.
+    // ---------------------------------------------------------------------
+
+    void emptyArrayLiteralIsATable() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word empty 0
+    [ ]
+end
+word emptyLen 0
+    [ ] array-len
+end
+word emptyFilled 0
+    [ ]
+    dup 1 array-push
+    dup 2 array-push
+end
+word afterValue 0
+    99
+    [ ]
+end
+)", "empty_literal.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "empty literal initialize");
+
+        const auto empty = runtime.pcallWord("empty");
+        requireOk(empty, "empty literal");
+        require(empty.values.size() == 1, "`[ ]` should leave exactly one value");
+        const auto table = requireTable(empty.values.at(0), "empty literal");
+        require(table->entries.empty(), "`[ ]` should produce an empty table");
+
+        const auto length = runtime.pcallWord("emptyLen");
+        requireOk(length, "empty literal length");
+        require(requireInt(length.values.at(0), "empty literal length") == 0,
+                "`[ ] array-len` should be 0");
+
+        const auto filled = runtime.pcallWord("emptyFilled");
+        requireOk(filled, "pushing into an empty literal");
+        const auto filledTable = requireTable(filled.values.at(0), "pushing into an empty literal");
+        require(filledTable->arrayEntryCount() == 2, "`[ ]` should accept pushed values");
+        require(requireInt(*filledTable->entries.at(EzTableKey{0}), "empty[0]") == 1 &&
+                requireInt(*filledTable->entries.at(EzTableKey{1}), "empty[1]") == 2,
+                "values pushed into an empty literal should start at index 0");
+
+        // A value already on the stack must not be swallowed by an empty literal.
+        const auto after = runtime.pcallWord("afterValue");
+        requireOk(after, "value before an empty literal");
+        require(after.values.size() == 2, "`99 [ ]` should leave the 99 and the new table");
+        require(requireInt(after.values.at(0), "value before empty literal") == 99,
+                "a value on the stack should survive an empty literal");
+        require(requireTable(after.values.at(1), "table after value")->entries.empty(),
+                "the empty literal should be a table of its own");
+    }
+
+    // ---------------------------------------------------------------------
     // Values crossing the host boundary.
     // ---------------------------------------------------------------------
 
@@ -781,7 +1063,13 @@ int main() {
         {"runawayScriptReturnsQuickly", runawayScriptReturnsQuickly},
         {"nativeWordErrorsAreWrappedAsRuntimeErrors", nativeWordErrorsAreWrappedAsRuntimeErrors},
         {"pcallWordInModuleKeepsModulesApart", pcallWordInModuleKeepsModulesApart},
-        {"valuesCrossTheBoundaryIntact", valuesCrossTheBoundaryIntact}
+        {"valuesCrossTheBoundaryIntact", valuesCrossTheBoundaryIntact},
+        {"emptyArrayLiteralIsATable", emptyArrayLiteralIsATable},
+        {"tableHelpersRoundTrip", tableHelpersRoundTrip},
+        {"tableValuesFollowKeyOrder", tableValuesFollowKeyOrder},
+        {"tableCopyIsShallow", tableCopyIsShallow},
+        {"tableMergeCombinesEntries", tableMergeCombinesEntries},
+        {"tableHelpersRespectLimits", tableHelpersRespectLimits}
     };
 
     size_t passed = 0;

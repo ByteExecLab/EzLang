@@ -365,6 +365,124 @@ void Interpreter::registerCollectionWords() {
         return ControlSignal::None;
     });
 
+    // ( table key -- value )  missing key yields nil, like struct-get
+    registerNativeWord("table-get", 2, [requireKey](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue keyV = st.pop();
+        StackValue tableV = st.pop();
+
+        const auto& table = expectTable(tableV, "[ERROR]: table-get: expected table");
+        const EzTableKey key = requireKey(keyV, "[ERROR]: table-get");
+
+        const auto it = table.entries.find(key);
+        st.push(it == table.entries.end() ? StackValue{std::monostate{}} : *it->second);
+        return ControlSignal::None;
+    });
+
+    // ( table key value -- table )  unlike struct-set, the key may be an int
+    registerNativeWord("table-set", 3, [requireKey](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue valueV = st.pop();
+        const StackValue keyV = st.pop();
+        StackValue tableV = st.pop();
+
+        auto& table = expectTable(tableV, "[ERROR]: table-set: expected table");
+        const EzTableKey key = requireKey(keyV, "[ERROR]: table-set");
+
+        if (!table.entries.contains(key)) {
+            I.ensureTableCapacity(table.entries.size(), 1, "table-set");
+            I.chargeAllocation(1, "table-set");
+        }
+
+        table.entries[key] = std::make_shared<StackValue>(valueV);
+        st.push(tableV);
+        return ControlSignal::None;
+    });
+
+    // ( table -- array )  values in the same order table-keys uses
+    registerNativeWord("table-values", 1, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        StackValue tableV = st.pop();
+
+        const auto& table = expectTable(tableV, "[ERROR]: table-values: expected table");
+
+        I.ensureTableCapacity(0, table.entries.size(), "table-values");
+        I.chargeAllocation(table.entries.size(), "table-values");
+
+        std::vector<EzTableKey> keys;
+        keys.reserve(table.entries.size());
+        for (const auto& [key, _] : table.entries) {
+            keys.push_back(key);
+        }
+
+        std::sort(keys.begin(), keys.end(), [](const EzTableKey& a, const EzTableKey& b) {
+            const bool aIsInt = std::holds_alternative<int>(a.value);
+            const bool bIsInt = std::holds_alternative<int>(b.value);
+
+            if (aIsInt != bIsInt) {
+                return aIsInt; // integer keys first
+            }
+
+            if (aIsInt) {
+                return std::get<int>(a.value) < std::get<int>(b.value);
+            }
+
+            return std::get<std::string>(a.value) < std::get<std::string>(b.value);
+        });
+
+        std::vector<StackValue> values;
+        values.reserve(keys.size());
+        for (const auto& key : keys) {
+            values.push_back(*table.entries.at(key));
+        }
+
+        st.push(std::make_shared<EzTable>(std::move(values)));
+        return ControlSignal::None;
+    });
+
+    // ( table -- table )  shallow copy; the entries are new, the values are shared
+    registerNativeWord("table-copy", 1, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        StackValue tableV = st.pop();
+
+        const auto& table = expectTable(tableV, "[ERROR]: table-copy: expected table");
+
+        I.ensureTableCapacity(0, table.entries.size(), "table-copy");
+        I.chargeAllocation(table.entries.size(), "table-copy");
+
+        auto copy = std::make_shared<EzTable>();
+        copy->entries = table.entries;
+        st.push(copy);
+        return ControlSignal::None;
+    });
+
+    // ( table other -- table )  copies other's entries into table and returns it
+    registerNativeWord("table-merge", 2, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue otherV = st.pop();
+        StackValue tableV = st.pop();
+
+        auto& table = expectTable(tableV, "[ERROR]: table-merge: expected table");
+        const auto& other = expectTable(otherV, "[ERROR]: table-merge: expected table to merge in");
+
+        size_t added = 0;
+        for (const auto& [key, _] : other.entries) {
+            if (!table.entries.contains(key)) {
+                ++added;
+            }
+        }
+
+        I.ensureTableCapacity(table.entries.size(), added, "table-merge");
+        I.chargeAllocation(added, "table-merge");
+
+        for (const auto& entry : other.entries) {
+            table.entries[entry.first] = entry.second;
+        }
+
+        st.push(tableV);
+        return ControlSignal::None;
+    });
+
     // ( table key -- table )
     registerNativeWord("table-del", 2, [requireKey](Interpreter& I) -> ControlSignal {
         auto& st = I.stack();
@@ -1329,6 +1447,8 @@ void Interpreter::executeArrayEnd() {
     // Reverse to restore left-to-right literal order
     std::reverse(elements.begin(), elements.end());
 
+    // An empty literal is still a table: `[ ]` must not look like "leave the
+    // stack alone", which silently reused whatever value was already there.
     m_stack.push(std::make_shared<EzTable>(std::move(elements)));
 }
 

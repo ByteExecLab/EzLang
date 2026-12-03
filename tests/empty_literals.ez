@@ -1,0 +1,14 @@
+; An empty literal is still a table.
+[ ]
+dup array-len print          ; 0
+dup 5 array-push             ; 0 -> 5
+dup 7 array-push             ; 1 -> 7
+dup array-len print          ; 2
+dup 0 table-get print        ; 5
+drop
+
+; A value already on the stack survives an empty literal.
+99
+[ ]
+table-len print              ; 0 (the new table)
+drop                         ; the 99
