@@ -206,6 +206,82 @@ namespace {
     }
 
     // ---------------------------------------------------------------------
+    // pcallRun: the whole program, error as data.
+    // ---------------------------------------------------------------------
+
+    void pcallRunReportsTopLevelFailuresAsData() {
+        EzEngine engine;
+        EzRuntime runtime = engine.createRuntime(engine.compile(R"(
+1 print
+dup
+)", "run_fail.ez"));
+
+        const auto result = runtime.pcallRun();
+        require(!result.ok, "a top-level stack underflow should fail the run");
+        require(result.error.has_value(), "a failed run should carry an EzError");
+        require(result.error->phase == EzErrorPhase::Runtime,
+                std::string("expected Runtime, got ") + phaseName(result.error->phase));
+        require(result.error->location.module == "run_fail.ez",
+                "the error should name the module, got '" + result.error->location.module + "'");
+        // The raw string starts with a newline, so `dup` is the third line of
+        // source: line 3, not 4.
+        require(result.error->location.line == 3,
+                "the error should be on line 3, got " + std::to_string(result.error->location.line));
+        require(runtime.isInitialized() == false,
+                "a failed run should leave the runtime uninitialized");
+    }
+
+    void pcallRunSucceedsOnACleanProgram() {
+        EzEngine engine;
+
+        std::string written;
+        EzHostIo sink;
+        sink.write = [&written](const std::string& text) {
+            written += text;
+            return true;
+        };
+
+        EzRuntime runtime = engine.createRuntime(engine.compile("1 2 + print", "run_ok.ez"));
+        const auto result = runtime.pcallRun(std::move(sink));
+
+        require(result.ok, "a clean program should run");
+        require(!result.error.has_value(), "a clean run should carry no error");
+        require(written == "3\n", "the host sink should receive the output, got '" + written + "'");
+        require(runtime.isInitialized(), "a successful run should leave the runtime initialized");
+    }
+
+    void pcallRunNeverThrowsOnAPlainException() {
+        EzEngine engine;
+        EzRuntime runtime = engine.createRuntime(engine.compile("1 print\nexplode-plain", "run_plain.ez"));
+
+        // A native word that throws something the engine never wraps: the
+        // protected run must still return it as data, naming the runtime call.
+        runtime.registerNativeWord("explode-plain", 0, [](Interpreter&) -> ControlSignal {
+            throw 42; // not a std::exception at all
+        });
+
+        const auto result = runtime.pcallRun();
+        require(!result.ok, "the throwing native word should fail the run");
+        require(result.error.has_value(), "the failure should be returned as an EzError");
+    }
+
+    void pcallRunAndPcallInitializeAgree() {
+        EzEngine engine;
+        const auto program = engine.compile("dup", "run_agree.ez");
+
+        const auto viaInitialize = engine.createRuntime(program).pcallInitialize();
+        const auto viaRun = engine.createRuntime(program).pcallRun();
+
+        require(!viaInitialize.ok && !viaRun.ok, "both entry points should fail");
+        require(viaInitialize.error->message == viaRun.error->message,
+                "both entry points should report the same message");
+        require(viaInitialize.error->location.line == viaRun.error->location.line,
+                "both entry points should report the same line");
+        require(viaInitialize.error->trace.size() == viaRun.error->trace.size(),
+                "both entry points should report the same trace");
+    }
+
+    // ---------------------------------------------------------------------
     // The word call trace.
     // ---------------------------------------------------------------------
 
@@ -469,6 +545,10 @@ int main() {
         {"unknownWordsAreStructuredRuntimeErrors", unknownWordsAreStructuredRuntimeErrors},
         {"hostFunctionFailuresBecomeStructuredErrors", hostFunctionFailuresBecomeStructuredErrors},
         {"limitFailuresAreStructuredRuntimeErrors", limitFailuresAreStructuredRuntimeErrors},
+        {"pcallRunReportsTopLevelFailuresAsData", pcallRunReportsTopLevelFailuresAsData},
+        {"pcallRunSucceedsOnACleanProgram", pcallRunSucceedsOnACleanProgram},
+        {"pcallRunNeverThrowsOnAPlainException", pcallRunNeverThrowsOnAPlainException},
+        {"pcallRunAndPcallInitializeAgree", pcallRunAndPcallInitializeAgree},
         {"runtimeErrorsCarryTheWordCallTrace", runtimeErrorsCarryTheWordCallTrace},
         {"nativeWordFailuresCarryTheTraceToo", nativeWordFailuresCarryTheTraceToo},
         {"aSuccessfulCallLeavesNoTrace", aSuccessfulCallLeavesNoTrace},

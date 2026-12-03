@@ -229,7 +229,8 @@ public:
 ```
 
 Use `EzException` for throwing paths.
-Use `EzRuntime::pcallWord(...)` for protected host calls that return errors as data instead of throwing.
+Use `EzRuntime::pcallRun(...)` to run a whole program, and `pcallWord(...)` for a
+single word, when errors should come back as data instead of being thrown.
 
 ### `EzRuntimeFailure`
 
@@ -298,6 +299,30 @@ A word's runtime error is reported at its call site: `location` and `snippet`
 point at the caller, and the failing token inside the body is the innermost
 trace frame. For a VM run, `location` is the token that produced the failing
 instruction.
+
+### `EzRuntime::pcallRun()`
+
+```cpp
+EzCallResult pcallRun();
+EzCallResult pcallRun(EzHostIo hostIo);
+```
+
+Runs the program's top-level code and returns the result as data: the error
+never escapes as an exception, not even one that is not an `EzException`.
+The overload taking `EzHostIo` installs the host's sink first, which is the
+one call an embedding host usually needs:
+
+```cpp
+const EzCallResult result = engine.createRuntime(program).pcallRun(hostIo);
+
+if (!result.ok) {
+    show(result.error->phase, result.error->message,
+         result.error->location, result.error->snippet, result.error->trace);
+}
+```
+
+`pcallInitialize()` does the same for the top-level code alone;
+`pcallRun()` is the "run this script" form and is what most hosts want.
 
 ### Error contract
 

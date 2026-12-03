@@ -57,12 +57,15 @@ void EzRuntime::initialize() {
     m_initialized = true;
 }
 
-EzCallResult EzRuntime::pcallInitialize() {
+void EzRuntime::run() {
+    initialize();
+}
+
+EzCallResult EzRuntime::protect(const std::string& context, const std::function<std::vector<StackValue>()>& body) {
     try {
-        initialize();
         return EzCallResult{
             .ok = true,
-            .values = {},
+            .values = body(),
             .error = std::nullopt
         };
     } catch (const EzException& e) {
@@ -72,8 +75,31 @@ EzCallResult EzRuntime::pcallInitialize() {
             .error = e.error()
         };
     } catch (const std::exception& e) {
-        return unexpectedError(m_program.moduleName, e);
+        // Anything below the engine's own wrapping: still data, never a throw,
+        // and it names the runtime call that failed.
+        EzCallResult result = unexpectedError(m_program.moduleName, e);
+        result.error->message = context + ": " + result.error->message;
+        return result;
     }
+}
+
+EzCallResult EzRuntime::pcallInitialize() {
+    return protect("initializing '" + m_program.moduleName + "'", [this] {
+        initialize();
+        return std::vector<StackValue>{};
+    });
+}
+
+EzCallResult EzRuntime::pcallRun() {
+    return protect("running '" + m_program.moduleName + "'", [this] {
+        run();
+        return std::vector<StackValue>{};
+    });
+}
+
+EzCallResult EzRuntime::pcallRun(EzHostIo hostIo) {
+    setHostIo(std::move(hostIo));
+    return pcallRun();
 }
 
 bool EzRuntime::isInitialized() const {
@@ -92,21 +118,9 @@ std::vector<StackValue> EzRuntime::callWord(const std::string& name,
 
 EzCallResult EzRuntime::pcallWord(const std::string& name,
                                   const std::vector<StackValue>& args) {
-    try {
-        return EzCallResult{
-            .ok = true,
-            .values = callWord(name, args),
-            .error = std::nullopt
-        };
-    } catch (const EzException& e) {
-        return EzCallResult{
-            .ok = false,
-            .values = {},
-            .error = e.error()
-        };
-    } catch (const std::exception& e) {
-        return unexpectedError(m_program.moduleName, e);
-    }
+    return protect("calling '" + name + "'", [this, &name, &args] {
+        return callWord(name, args);
+    });
 }
 
 void EzRuntime::registerNativeWord(const std::string& name,
@@ -177,13 +191,9 @@ std::vector<StackValue> EzRuntime::callWordInModule(const std::string& moduleNam
 EzCallResult EzRuntime::pcallWordInModule(const std::string& moduleName,
                                           const std::string& name,
                                           const std::vector<StackValue>& args) {
-    try {
-        return EzCallResult{.ok = true, .values = callWordInModule(moduleName, name, args), .error = std::nullopt};
-    } catch (const EzException& e) {
-        return EzCallResult{.ok = false, .values = {}, .error = e.error()};
-    } catch (const std::exception& e) {
-        return unexpectedError(moduleName, e);
-    }
+    return protect("calling '" + name + "' in '" + moduleName + "'", [this, &moduleName, &name, &args] {
+        return callWordInModule(moduleName, name, args);
+    });
 }
 
 void EzRuntime::setGlobalEnvironment(EzEnvironmentPtr env) {

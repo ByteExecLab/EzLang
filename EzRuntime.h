@@ -37,7 +37,32 @@ public:
               EzRuntimeLimits limits = {},
               EzHostIo hostIo = {});
 
+    /**
+     * Runs the program's top-level code.
+     *
+     * Runs it once: a second call is a no-op, so a host may call it from
+     * anywhere. Throws `EzException` on failure.
+     */
     void initialize();
+
+    /**
+     * The whole program, top level included, with the error returned as data.
+     *
+     * This is the protected form of "run this script": `initialize()` for the
+     * top-level code, then whatever the host does with `pcallWord`. Nothing is
+     * thrown, not even a failure that is not an `EzException`.
+     */
+    EzCallResult pcallRun();
+
+    /**
+     * The same, with the host's text I/O installed first.
+     *
+     * The convenience an embedding host usually wants: `engine.createRuntime(
+     * program).pcallRun(hostIo)` never throws and never needs a sink set up
+     * beforehand.
+     */
+    EzCallResult pcallRun(EzHostIo hostIo);
+
     EzCallResult pcallInitialize();
     [[nodiscard]] bool isInitialized() const;
 
@@ -112,6 +137,16 @@ public:
     const Interpreter& rawInterpreter() const;
 
 private:
+    /**
+     * Runs `body`, turning a failure into an `EzCallResult`.
+     *
+     * The one place the protected entry points get their error handling, so
+     * they all behave the same: an `EzException` keeps its structure, anything
+     * else is wrapped and prefixed with what the runtime was doing.
+     */
+    EzCallResult protect(const std::string& context, const std::function<std::vector<StackValue>()>& body);
+
+    void run();
     void applyRuntimeLimits();
     void prepareExecution();
 

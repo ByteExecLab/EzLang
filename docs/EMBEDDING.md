@@ -67,11 +67,15 @@ runtime.setGlobal("score", 10);
 
 auto init = runtime.pcallInitialize();
 if (!init.ok) {
-    // Inspect init.error: phase, message, module/line/column, snippet.
+    // Inspect init.error: phase, message, module/line/column, snippet, trace.
 }
 
 auto result = runtime.pcallWord("add-score", {StackValue{5}});
 ```
+
+`pcallRun()` is the shorter form when the host just wants to run the program:
+`engine.createRuntime(program).pcallRun(hostIo)` installs the sink, runs the
+top-level code, and returns the error as data instead of throwing.
 
 A program can be compiled once and used to construct multiple independent runtimes. Registration and host-global injection must happen before initialization so top-level code can use them.
 

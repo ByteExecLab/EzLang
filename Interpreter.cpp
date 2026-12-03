@@ -2664,6 +2664,11 @@ void Interpreter::execute() {
         catch (const std::exception& e) {
             throw makeRuntimeException(e.what());
         }
+        catch (...) {
+            // A host that throws something that is not a std::exception still
+            // fails the program; the engine never lets it escape unwrapped.
+            throw makeRuntimeException("Unhandled non-standard exception from a host word");
+        }
     }
 
     resetModuleContext();
@@ -2714,6 +2719,14 @@ EzException Interpreter::makeRuntimeException(const std::string& message) {
 
     if (reportPos < m_tokens.size()) {
         location = locationAt(reportPos);
+        snippet = snippetAt(location);
+    }
+
+    // A failure with no position of its own still belongs somewhere: point at
+    // the last token the program ran, so a host always gets a line and column
+    // for a top-level failure.
+    if (location.line == 0 && !m_tokens.empty()) {
+        location = locationAt(m_tokens.size() - 1);
         snippet = snippetAt(location);
     }
 
