@@ -172,6 +172,159 @@ end
         require(!failure.error->snippet.empty(), "runtime error should carry a source snippet");
     }
 
+    void everyWordCallGetsItsOwnFrame() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word inner 0
+    5 let secret
+    secret print
+end
+
+word outer 0
+    inner
+    secret print
+end
+
+outer
+)", "frames_isolated.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+
+        // `secret` is bound inside `inner`'s call. Once that call returns, the
+        // name belongs to nobody: the caller cannot read it.
+        const auto outer = runtime.pcallWord("outer");
+        require(!outer.ok, "reading another call's local should fail");
+        require(outer.error.has_value(), "the failure should carry an error");
+        require(outer.error->message.find("secret") != std::string::npos,
+                "the failure should name the local that leaked, got '" +
+                outer.error->message + "'");
+    }
+
+    void aCallLeavesTheFrameStackWhereItFoundIt() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word nothing 0
+end
+word twoDeep 0
+    nothing
+end
+)", "frames_depth.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "frames_depth initialize");
+
+        Interpreter& interpreter = runtime.rawInterpreter();
+        const size_t atRest = interpreter.frameDepth();
+        require(atRest >= 1, "the top-level frame should exist");
+
+        requireOk(runtime.pcallWord("twoDeep"), "twoDeep");
+        require(interpreter.frameDepth() == atRest,
+                "a call must leave the frame stack as it found it, expected " +
+                std::to_string(atRest) + ", got " + std::to_string(interpreter.frameDepth()));
+
+        // A failing call unwinds its frames too: an exception must not leave
+        // the frame stack deeper than it was.
+        const auto failed = runtime.pcallWord("missing");
+        require(!failed.ok, "missing should fail");
+        require(interpreter.frameDepth() == atRest,
+                "a failed call must also leave the frame stack as it found it");
+    }
+
+    void aRunningFrameNamesItsWordAndCallSite() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word record 0
+    1
+end
+)", "frames_named.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "frames_named initialize");
+
+        // A host-initiated call has no source position, but the frame it
+        // creates still names the word that is running.
+        requireOk(runtime.pcallWord("record"), "record");
+        const auto frames = runtime.rawInterpreter().callFrames();
+        require(!frames.empty(), "there should be a frame stack to inspect");
+        require(frames.front().word.empty(), "the outermost frame is the top level, which is no word");
+    }
+
+    void aFrameRecordsTheWordAndTheSiteItWasCalledFrom() {
+        EzEngine engine;
+
+        // A native word stands in for a host function: it is the only place a
+        // host can look at the frame stack while a script is running.
+        std::vector<Frame> seen;
+        auto record = [&seen](Interpreter& interpreter) {
+            seen = interpreter.callFrames();
+            return ControlSignal::None;
+        };
+
+        const auto program = engine.compile(R"(
+word inner 0
+    record
+end
+word outer 0
+    inner
+end
+)", "frames_site.ez");
+
+        EzEngine configured(EzEngineConfig{.nativeRegistrars = {
+            [record](Interpreter& interpreter) {
+                interpreter.registerNativeWord("record", 0, record);
+            }
+        }});
+        const auto configuredProgram = configured.compile(R"(
+word inner 0
+    record
+end
+word outer 0
+    inner
+end
+)", "frames_site.ez");
+
+        EzRuntime runtime = configured.createRuntime(configuredProgram, limitsWith());
+        requireOk(runtime.pcallInitialize(), "frames_site initialize");
+
+        // Line 6 is `inner`, the call `outer` makes. `outer` itself is called
+        // by the host, so its frame has no line of its own.
+        requireOk(runtime.pcallWord("outer"), "outer");
+
+        require(seen.size() >= 3, "expected top level, outer and inner, got " +
+                std::to_string(seen.size()));
+        const Frame& top = seen.at(0);
+        const Frame& outer = seen.at(1);
+        const Frame& inner = seen.at(2);
+
+        require(top.word.empty(), "the outermost frame is the top level, which is no word");
+        require(outer.word == "outer", "the second frame should be outer, got '" + outer.word + "'");
+        require(inner.word == "inner", "the third frame should be inner, got '" + inner.word + "'");
+        require(inner.module == "frames_site.ez", "a frame should name its module, got '" + inner.module + "'");
+        require(inner.line == 6, "inner was called on line 6, got " + std::to_string(inner.line));
+
+        (void)program;
+    }
+
+    void recursionGetsOneFramePerCall() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word depth 1
+    let n
+    n 0 > if
+        n 1 - depth
+    endif
+end
+)", "frames_recursion.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "frames_recursion initialize");
+
+        const size_t atRest = runtime.rawInterpreter().frameDepth();
+        requireOk(runtime.pcallWord("depth", {StackValue{6}}), "depth 6");
+        require(runtime.rawInterpreter().frameDepth() == atRest,
+                "six nested calls must unwind all six frames");
+    }
+
     void pcallInitializeIsIdempotent() {
         EzEngine engine;
         const auto program = engine.compile(R"(
@@ -1306,6 +1459,11 @@ int main() {
         {"pcallWordReportsUnknownWordAndModule", pcallWordReportsUnknownWordAndModule},
         {"pcallWordCarriesLocationAndSnippet", pcallWordCarriesLocationAndSnippet},
         {"pcallInitializeIsIdempotent", pcallInitializeIsIdempotent},
+        {"everyWordCallGetsItsOwnFrame", everyWordCallGetsItsOwnFrame},
+        {"aCallLeavesTheFrameStackWhereItFoundIt", aCallLeavesTheFrameStackWhereItFoundIt},
+        {"aRunningFrameNamesItsWordAndCallSite", aRunningFrameNamesItsWordAndCallSite},
+        {"aFrameRecordsTheWordAndTheSiteItWasCalledFrom", aFrameRecordsTheWordAndTheSiteItWasCalledFrom},
+        {"recursionGetsOneFramePerCall", recursionGetsOneFramePerCall},
         {"pcallInitializeReportsStartupFailure", pcallInitializeReportsStartupFailure},
         {"failedCallLeavesRuntimeUsable", failedCallLeavesRuntimeUsable},
         {"callDepthIsRestoredAfterFailure", callDepthIsRestoredAfterFailure},

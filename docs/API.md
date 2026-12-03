@@ -1108,6 +1108,19 @@ Visibility rules:
 
 - every module has a separate `EzEnvironment` chained to the shared host/root environment
 - lookup starts with local frame bindings, then the current module's own bindings, then the host environment, then visible imports
+
+Call frames:
+
+- every word call runs in a frame of its own; `let`/`set` bind into the frame
+  of the call that ran them, so a word called twice gets two different `x`, a
+  callee cannot read its caller's locals, and nothing survives the call
+- the frame stack is pushed when a call is entered and popped however it
+  leaves, including through an error, so a failed call cannot leave it deeper
+- the top level is frame 0 and belongs to no word; `Interpreter::frameDepth()`
+  counts it, so a call leaves the depth exactly where it found it
+- each frame records its word and its call site (`module`, `line`, `column`);
+  `Interpreter::callFrames()` hands the stack to a host for a debugger, a test
+  or a stack view, as a copy
 - plain `#"path"` includes preserve everything-visible behavior, including transitive dependencies
 - `export { name, ... }` restricts script-visible words and globals to the listed names
 - `import { name, ... } from "path"` exposes only the selected exported names and does not re-export transitive dependencies

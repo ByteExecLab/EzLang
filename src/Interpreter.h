@@ -142,8 +142,25 @@ struct EzModuleRuntime {
 
 using EzHostFunction = std::function<std::vector<StackValue>(const std::vector<StackValue>&)>;
 
+/**
+ * One word call's private storage.
+ *
+ * Every call gets its own frame, so a word's locals belong to that call and
+ * to nothing else: two calls to the same word see different `x`, a callee
+ * cannot read its caller's locals, and when the call returns its frame is
+ * gone. The frame also records which word it belongs to, which is what makes
+ * that isolation visible in the host's introspection.
+ */
 struct Frame {
-    // Local variables in this call frame
+    /** The word being run in this frame; empty for the top-level frame. */
+    std::string word;
+
+    /** Where the call was made from, for introspection. Empty at top level. */
+    std::string module;
+    size_t line = 0;
+    size_t column = 0;
+
+    /** Locals bound in this call by `let`/`set`. */
     std::unordered_map<std::string, StackValue> locals;
 };
 
@@ -321,6 +338,24 @@ public:
 
     bool hasWord(const std::string& name) const;
     std::vector<StackValue> callWord(const std::string& name, const std::vector<StackValue>& args = {});
+
+    /**
+     * How many word calls are on the frame stack right now.
+     *
+     * The top-level frame counts as one, so a program that has not called a
+     * word yet reports 1. A word that returns leaves the count where it was,
+     * which is what a host checks to prove a call cleaned up after itself.
+     */
+    [[nodiscard]] size_t frameDepth() const;
+
+    /**
+     * The call frame stack, outermost first, as a copy.
+     *
+     * For a host inspecting what a script is doing — a debugger, a test, a
+     * stack view. The frames themselves are private: this hands back the word
+     * and call site of each, not writable access to a running program.
+     */
+    [[nodiscard]] std::vector<Frame> callFrames() const;
     std::vector<StackValue> callWordFrom(const std::string& moduleName, const std::string& name,
                                          const std::vector<StackValue>& args);
     bool hasGlobal(const std::string& name) const;
@@ -553,6 +588,7 @@ private:
      */
     Frame& currentFrame();
 
+
     /**
      * @brief Pushes a new frame onto the call stack.
      *
@@ -576,7 +612,14 @@ private:
      * @see Interpreter::currentFrame()
      * @see Interpreter::getVariable()
      */
-    void pushFrame();
+    /**
+     * Enters a new call frame.
+     *
+     * `word` names the call being entered and the location is its call site;
+     * both are recorded on the frame so a host can see what is running, not
+     * only which locals exist.
+     */
+    void pushFrame(std::string word = {}, std::string module = {}, size_t line = 0, size_t column = 0);
 
     std::vector<StackValue> callWordImpl(const std::string& name, const std::vector<StackValue>& args);
     ControlSignal invokeUserWord(const std::string& name, const WordDef& def);

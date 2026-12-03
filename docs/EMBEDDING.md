@@ -162,7 +162,36 @@ Unqualified host calls (`callWord(...)`, `pcallWord(...)`) always start from the
 
 Two runtimes are isolated by default. To intentionally share host state, create one `shared_ptr<EzEnvironment>` and install it into both runtimes **before** initialization. Module-private bindings are not shared by that operation.
 
-## 7. Modules without filesystem access
+## 7. Call frames
+
+Every word call runs in a frame of its own. Locals bound by `let`/`set` belong
+to the call that ran them, so calling a word twice gives two separate `x`, a
+callee cannot read its caller's locals, and a local is gone when the call
+returns. A failing call unwinds its frames too: `pcallWord` never leaves the
+stack deeper than it found it.
+
+A host can read the stack while a script runs, from a native word:
+
+```cpp
+void registerStackView(Interpreter& interpreter) {
+    interpreter.registerNativeWord("show-stack", 0, [](Interpreter& self) {
+        for (const Frame& frame : self.callFrames()) {
+            // frame.word is empty for the top level
+            std::cout << (frame.word.empty() ? "<top>" : frame.word)
+                      << "  " << frame.module << ":" << frame.line
+                      << ":" << frame.column << "\n";
+        }
+        return ControlSignal::None;
+    });
+}
+```
+
+`callFrames()` returns a copy, outermost first, so a host can inspect a running
+program without being able to modify it. `frameDepth()` counts frames including
+the top level, which makes it the check for "did this call clean up after
+itself".
+
+## 8. Modules without filesystem access
 
 The engine has no file access of its own. `engine.compile(source, "script.ez")`
 takes source text you already have, and every `#"path"` or `import { ... } from
@@ -196,7 +225,7 @@ auto result = runtime.pcallWordInModule("counter.ez", "reads");
 
 See [`embed_modules.cpp`](../examples/embed_modules.cpp).
 
-## 8. Build and test the examples
+## 9. Build and test the examples
 
 ```bash
 cmake -S . -B build -DEZLANG_BUILD_EXAMPLES=ON

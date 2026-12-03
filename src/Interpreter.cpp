@@ -2058,8 +2058,21 @@ Frame &Interpreter::currentFrame() {
     return m_frames.back();
 }
 
-void Interpreter::pushFrame() {
-    m_frames.emplace_back();
+size_t Interpreter::frameDepth() const {
+    return m_frames.size();
+}
+
+std::vector<Frame> Interpreter::callFrames() const {
+    return m_frames;
+}
+
+void Interpreter::pushFrame(std::string word, std::string module, const size_t line, const size_t column) {
+    Frame frame;
+    frame.word = std::move(word);
+    frame.module = std::move(module);
+    frame.line = line;
+    frame.column = column;
+    m_frames.push_back(std::move(frame));
 }
 
 void Interpreter::popFrame() {
@@ -2188,7 +2201,11 @@ ControlSignal Interpreter::invokeUserWord(const std::string& name, const WordDef
             throw reportFailure("[ERROR]: Maximum call depth exceeded");
         }
 
-        pushFrame();
+        // The frame knows which call it is: the word, and the site it was
+        // called from, so a host reading the frame stack can tell one call of
+        // a word from the next.
+        const auto frameSite = invocationLocation();
+        pushFrame(name, frameSite.module, frameSite.line, frameSite.column);
         ++m_callDepth;
 
         try {

@@ -138,8 +138,14 @@ end
 ```
 
 Notes:
-- locals are scoped to the current call frame
-- nested word calls do not automatically see caller locals
+- every word call runs in a frame of its own, so `let`/`set` bind into that call
+  and nowhere else: a word called twice gets two different `x`, a callee cannot
+  read its caller's locals, and a local is gone when the call returns
+- a call pops the frame it pushed however it leaves, errors included, so a
+  failing call never leaves the frame stack deeper than it found it
+- each frame records its word and call site; `Interpreter::callFrames()` gives
+  a host the stack to inspect, and `frameDepth()` is how a test proves a call
+  cleaned up
 - globals remain explicit through `@name` and `! name`
 - each `EzRuntime` gets its own host environment and separate module environments by default
 - hosts can intentionally share the host/root environment across runtimes with `setGlobalEnvironment(...)`
@@ -583,7 +589,8 @@ The CTest suite covers three layers:
 - qualified module access and richer module tooling
 
 ### Mid Term
-- lexical locals and better call-frame semantics
+- lexical locals inside blocks (a frame per call is in place; a binding per
+  block within one call is not)
 - closures / upvalues
 - VM parity with interpreter semantics
 - bytecode caching for reusable chunks
