@@ -248,22 +248,18 @@ public:
     void pushUserData(std::shared_ptr<void> handle, std::string typeName);
 
     template <typename T>
-    std::shared_ptr<T> getUserData(const StackValue& value, const std::string& expectedType) const {
-        if (!std::holds_alternative<EzUserDataPtr>(value)) {
-            throw std::runtime_error("[INTERPRETER][ERROR]: Expected userdata of type '" + expectedType + "'");
-        }
+    void pushUserData(std::shared_ptr<T> handle, std::string typeName = {}) {
+        m_stack.push(StackValue{::makeUserData<T>(std::move(handle), std::move(typeName))});
+    }
 
-        const auto& userData = std::get<EzUserDataPtr>(value);
-        if (!userData) {
-            throw std::runtime_error("[INTERPRETER][ERROR]: Expected userdata of type '" + expectedType + "'");
-        }
+    template <typename T>
+    [[nodiscard]] bool isUserData(const StackValue& value, const std::string& expectedType = {}) const {
+        return ::isUserData<T>(value, expectedType);
+    }
 
-        if (userData->typeName != expectedType) {
-            throw std::runtime_error("[INTERPRETER][ERROR]: Expected userdata of type '" + expectedType +
-                                     "', got '" + userData->typeName + "'");
-        }
-
-        return std::static_pointer_cast<T>(userData->handle);
+    template <typename T>
+    std::shared_ptr<T> getUserData(const StackValue& value, const std::string& expectedType = {}) const {
+        return ::getUserData<T>(value, expectedType);
     }
 
     /**

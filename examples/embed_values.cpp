@@ -44,20 +44,12 @@ end
         auto player = std::make_shared<Player>(Player{"Ada", 40});
         EzRuntime runtime = engine.createRuntime(program);
 
-        runtime.registerHostFunction("player-heal", 2, [&player](const std::vector<StackValue>& args) {
-            if (!std::holds_alternative<EzUserDataPtr>(args[0])) {
-                throw std::runtime_error("player-heal expected userdata");
-            }
-            const auto userdata = std::get<EzUserDataPtr>(args[0]);
-            if (!userdata || userdata->typeName != "Player") {
-                throw std::runtime_error("player-heal expected Player userdata");
-            }
-
-            // Keep the type check close to the trust boundary. Never cast an
-            // arbitrary opaque handle without checking its type name first.
-            (void)userdata;
-            player->health += requireInt(args[1]);
-            return std::vector<StackValue>{StackValue{player->health}};
+        runtime.registerHostFunction("player-heal", 2, [](const std::vector<StackValue>& args) {
+            // getUserData<Player> checks both the recorded C++ type and the
+            // host-visible type name before returning a typed shared_ptr.
+            const auto target = getUserData<Player>(args[0], "Player");
+            target->health += requireInt(args[1]);
+            return std::vector<StackValue>{StackValue{target->health}};
         });
 
         requireOk(runtime.pcallInitialize());
@@ -68,10 +60,7 @@ end
         std::cout << "script returned " << table->arrayEntryCount() << " scores\n";
 
         const auto health = runtime.pcallWord("heal-player", {
-            StackValue{std::make_shared<EzUserData>(EzUserData{
-                .handle = player,
-                .typeName = "Player"
-            })},
+            makeUserDataValue(player, "Player"),
             StackValue{15}
         });
         requireOk(health);

@@ -2,9 +2,12 @@
 #define COMMON_H
 
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <typeinfo>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -59,7 +62,74 @@ struct EzTable {
 struct EzUserData {
     std::shared_ptr<void> handle;
     std::string typeName;
+    const std::type_info* type = nullptr;
 };
+
+/**
+ * Wraps a typed shared_ptr as userdata. The C++ type is recorded so typed
+ * extraction can be checked without relying on a string name alone.
+ */
+template <typename T>
+EzUserDataPtr makeUserData(std::shared_ptr<T> handle, std::string typeName = {}) {
+    if (typeName.empty()) {
+        typeName = typeid(T).name();
+    }
+
+    return std::make_shared<EzUserData>(EzUserData{
+        .handle = std::move(handle),
+        .typeName = std::move(typeName),
+        .type = &typeid(T)
+    });
+}
+
+template <typename T>
+StackValue makeUserDataValue(std::shared_ptr<T> handle, std::string typeName = {}) {
+    return StackValue{makeUserData<T>(std::move(handle), std::move(typeName))};
+}
+
+/**
+ * Returns true when value holds non-null userdata whose recorded C++ type is T.
+ * If expectedType is supplied, its host-visible type name must also match.
+ * Legacy userdata without a recorded C++ type is accepted by type name only.
+ */
+template <typename T>
+bool isUserData(const StackValue& value, const std::string& expectedType = {}) {
+    if (!std::holds_alternative<EzUserDataPtr>(value)) {
+        return false;
+    }
+
+    const auto& userData = std::get<EzUserDataPtr>(value);
+    if (!userData || !userData->handle) {
+        return false;
+    }
+
+    if (expectedType.empty()) {
+        return userData->type && *userData->type == typeid(T);
+    }
+    if (userData->typeName != expectedType) {
+        return false;
+    }
+
+    return !userData->type || *userData->type == typeid(T);
+}
+
+template <typename T>
+std::shared_ptr<T> getUserData(const StackValue& value, const std::string& expectedType = {}) {
+    if (!isUserData<T>(value, expectedType)) {
+        const std::string expected = expectedType.empty() ? typeid(T).name() : expectedType;
+        std::string actual = "<none>";
+
+        if (const auto* userData = std::get_if<EzUserDataPtr>(&value); userData && *userData) {
+            actual = (*userData)->typeName.empty() ? "<unnamed>" : (*userData)->typeName;
+        }
+
+        throw std::runtime_error("[INTERPRETER][ERROR]: Expected userdata of type '" + expected +
+                                 "', got '" + actual + "'");
+    }
+
+    const auto userData = std::get<EzUserDataPtr>(value);
+    return std::static_pointer_cast<T>(userData->handle);
+}
 
 struct EzEnvironment {
     EzTablePtr table = std::make_shared<EzTable>();

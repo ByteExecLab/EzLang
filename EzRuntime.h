@@ -3,8 +3,10 @@
 
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "EzEngine.h"
@@ -47,6 +49,37 @@ public:
                             std::function<ControlSignal(Interpreter&)> fn);
     void registerHostFunction(const std::string& name, int arity, EzHostFunction fn);
     void pushUserData(std::shared_ptr<void> handle, std::string typeName);
+
+    template <typename T>
+    void pushUserData(std::shared_ptr<T> handle, std::string typeName = {}) {
+        m_interpreter.pushUserData<T>(std::move(handle), std::move(typeName));
+    }
+
+    template <typename T>
+    [[nodiscard]] bool isUserData(const StackValue& value, const std::string& expectedType = {}) const {
+        return ::isUserData<T>(value, expectedType);
+    }
+
+    template <typename T>
+    [[nodiscard]] std::shared_ptr<T> getUserData(const StackValue& value,
+                                                 const std::string& expectedType = {}) const {
+        return ::getUserData<T>(value, expectedType);
+    }
+
+    template <typename T>
+    void setGlobalUserData(const std::string& name,
+                           std::shared_ptr<T> handle,
+                           std::string typeName = {},
+                           bool isConst = false) {
+        setGlobal(name, makeUserDataValue<T>(std::move(handle), std::move(typeName)), isConst);
+    }
+
+    template <typename T>
+    [[nodiscard]] std::shared_ptr<T> getGlobalUserData(const std::string& name,
+                                                       const std::string& expectedType = {}) const {
+        return ::getUserData<T>(getGlobal(name), expectedType);
+    }
+
     void setRuntimeLimits(EzRuntimeLimits limits);
 
     [[nodiscard]] bool hasWord(const std::string& name) const;

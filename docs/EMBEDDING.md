@@ -41,9 +41,24 @@ runtime.registerHostFunction("host-add", 2, [](const auto& args) {
 });
 ```
 
-Validate value types before using `std::get` or casting userdata. Exceptions from a host callback are converted to script runtime errors at the runtime boundary.
+Validate value types before using `std::get`. For userdata, prefer the typed helpers over manual casts. Exceptions from a host callback are converted to script runtime errors at the runtime boundary.
 
-`StackValue` supports `nil`, integers, doubles, strings, booleans, tables, and userdata. Tables are shared pointers: retaining or passing one shares its mutations. Userdata carries an opaque `shared_ptr<void>` plus a type name; check the type name before casting the handle.
+`StackValue` supports `nil`, integers, doubles, strings, booleans, tables, and userdata. Tables are shared pointers: retaining or passing one shares its mutations. Create typed userdata with `makeUserDataValue<T>(handle, typeName)` and read it with `getUserData<T>(value, typeName)`, which checks both the recorded C++ type and the host-visible name before returning a typed `shared_ptr<T>`. `isUserData<T>(...)` is the non-throwing check for the same conditions.
+
+```cpp
+struct Player { int health = 100; };
+
+auto player = std::make_shared<Player>();
+
+runtime.setGlobalUserData("player", player, "Player");
+runtime.registerHostFunction("player-heal", 2, [](const std::vector<StackValue>& args) {
+    auto target = getUserData<Player>(args[0], "Player");
+    target->health += std::get<int>(args[1]);
+    return std::vector<StackValue>{StackValue{target->health}};
+});
+```
+
+Raw userdata with only `shared_ptr<void>` plus a type name is still supported; typed extraction from legacy values requires the explicit type name.
 
 See [`embed_values.cpp`](../examples/embed_values.cpp).
 

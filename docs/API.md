@@ -121,10 +121,39 @@ Declared in [Common.h](/Common.h).
 struct EzUserData {
     std::shared_ptr<void> handle;
     std::string typeName;
+    const std::type_info* type = nullptr;
 };
 ```
 
 Use userdata for opaque host-owned values like engine objects, handles, or file/socket wrappers.
+
+`type` is optional metadata recorded by `makeUserData<T>(...)`. Legacy userdata created with
+just `handle` and `typeName` keeps working; typed helpers use `type` for exact C++ type checks
+and fall back to `typeName` for legacy values.
+
+Typed helpers declared in [Common.h](/Common.h):
+
+```cpp
+template <typename T>
+EzUserDataPtr makeUserData(std::shared_ptr<T> handle, std::string typeName = {});
+
+template <typename T>
+StackValue makeUserDataValue(std::shared_ptr<T> handle, std::string typeName = {});
+
+template <typename T>
+bool isUserData(const StackValue& value, const std::string& expectedType = {});
+
+template <typename T>
+std::shared_ptr<T> getUserData(const StackValue& value, const std::string& expectedType = {});
+```
+
+- `makeUserData` records `typeid(T)` and uses `typeid(T).name()` as the default `typeName`.
+- `makeUserDataValue` is the same factory wrapped in a `StackValue` for call arguments or host returns.
+- `isUserData` checks the recorded C++ type; with an explicit `expectedType`, the host-visible name must also match.
+- `getUserData` throws a standard `runtime_error` when the value is not compatible.
+
+Legacy userdata without recorded C++ type information is accepted only when an explicit
+`expectedType` matches its `typeName`.
 
 ### `EzEnvironment`
 
@@ -358,6 +387,23 @@ public:
                             std::function<ControlSignal(Interpreter&)> fn);
     void registerHostFunction(const std::string& name, int arity, EzHostFunction fn);
     void pushUserData(std::shared_ptr<void> handle, std::string typeName);
+
+    template <typename T>
+    void pushUserData(std::shared_ptr<T> handle, std::string typeName = {});
+    template <typename T>
+    bool isUserData(const StackValue& value, const std::string& expectedType = {}) const;
+    template <typename T>
+    std::shared_ptr<T> getUserData(const StackValue& value,
+                                   const std::string& expectedType = {}) const;
+    template <typename T>
+    void setGlobalUserData(const std::string& name,
+                           std::shared_ptr<T> handle,
+                           std::string typeName = {},
+                           bool isConst = false);
+    template <typename T>
+    std::shared_ptr<T> getGlobalUserData(const std::string& name,
+                                         const std::string& expectedType = {}) const;
+
     void setRuntimeLimits(EzRuntimeLimits limits);
 
     [[nodiscard]] bool hasWord(const std::string& name) const;
@@ -460,7 +506,31 @@ This is the preferred host-function registration path for most embeddings.
 
 Pushes userdata directly onto the underlying interpreter stack.
 
-This is a low-level helper and is mainly useful for stack-oriented host integrations.
+The raw `std::shared_ptr<void>` overload remains the low-level path for stack-oriented host
+integrations. The templated overload wraps `std::shared_ptr<T>` with `makeUserData<T>(...)`,
+so typed extraction works without manual `EzUserData` construction.
+
+```cpp
+runtime.pushUserData(player, "Player");
+```
+
+#### `isUserData<T>(...)` and `getUserData<T>(...)`
+
+Runtime wrappers around the typed helpers in `Common.h`. Prefer these over reaching into
+`rawInterpreter()` when reading userdata from call arguments, globals, or returned values.
+
+Every check happens before the cast: wrong C++ types, wrong names, null handles, and non-userdata
+values throw or return `false` as appropriate.
+
+#### `setGlobalUserData<T>(...)` and `getGlobalUserData<T>(...)`
+
+Convenience wrappers for typed userdata globals. They write and read `StackValue` globals through
+the existing environment rules, so const and parent-environment behavior is unchanged.
+
+```cpp
+runtime.setGlobalUserData("player", player, "Player");
+auto samePlayer = runtime.getGlobalUserData<Player>("player", "Player");
+```
 
 #### `setRuntimeLimits(...)`
 
@@ -631,22 +701,39 @@ Most hosts should prefer using the `EzRuntime` wrappers unless they need lower-l
 void pushUserData(std::shared_ptr<void> handle, std::string typeName);
 
 template <typename T>
+void pushUserData(std::shared_ptr<T> handle, std::string typeName = {});
+
+template <typename T>
+bool isUserData(const StackValue& value, const std::string& expectedType = {}) const;
+
+template <typename T>
 std::shared_ptr<T> getUserData(const StackValue& value,
-                               const std::string& expectedType) const;
+                               const std::string& expectedType = {}) const;
 ```
 
 #### `pushUserData(...)`
 
-Pushes userdata directly onto the stack.
+Pushes userdata directly onto the stack. The typed overload records the C++ type through
+`makeUserData<T>(...)`.
+
+#### `isUserData<T>(...)`
+
+Returns whether a `StackValue` holds compatible, non-null userdata without throwing.
 
 #### `getUserData<T>(...)`
 
-Type-checks userdata by `typeName` and returns a cast `std::shared_ptr<T>`.
+Type-checks userdata and returns a cast `std::shared_ptr<T>`.
+
+- With no `expectedType`, the recorded C++ type must be `T`.
+- With an `expectedType`, the host-visible `typeName` must match and the recorded C++ type,
+  when present, must also be `T`.
+- Legacy userdata without recorded C++ type information is checked by `typeName` only.
 
 Throws if:
 
 - the value is not userdata
-- the type name does not match
+- the handle is null
+- the recorded C++ type or type name does not match
 
 ### Collection Words
 
@@ -815,5 +902,4 @@ Areas likely to expand next:
 - qualified module access and richer module tooling
 - per-module execution budgets (limits are currently per runtime, not per module)
 - VM parity for module environments and explicit imports/exports
-- better userdata convenience wrappers
 - stronger VM parity for the embedding path

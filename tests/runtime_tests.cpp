@@ -20,6 +20,15 @@
 namespace {
     using TestFn = void (*)();
 
+    struct Player {
+        std::string name;
+        int health = 0;
+    };
+
+    struct Enemy {
+        int id = 0;
+    };
+
     struct TestCase {
         const char* name;
         TestFn fn;
@@ -1039,6 +1048,63 @@ end
         requireOk(madeNil, "makeNil");
         require(std::holds_alternative<std::monostate>(madeNil.values.at(0)), "makeNil should return nil");
     }
+
+    void typedUserDataHelpersWork() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word bump-health 1
+    host-bump
+end
+)", "userdata_ergonomics.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        runtime.registerHostFunction("host-bump", 1, [](const std::vector<StackValue>& args) {
+            const auto player = getUserData<Player>(args.at(0), "Player");
+            ++player->health;
+            return std::vector<StackValue>{StackValue{player->health}};
+        });
+
+        requireOk(runtime.pcallInitialize(), "userdata initialize");
+
+        const auto player = std::make_shared<Player>(Player{"Ada", 40});
+        const StackValue value = makeUserDataValue(player, "Player");
+
+        require(runtime.isUserData<Player>(value, "Player"), "typed userdata should match type and name");
+        require(runtime.isUserData<Player>(value), "typed userdata should match its C++ type without a name");
+        require(runtime.getUserData<Player>(value, "Player") == player,
+                "typed extraction should return the original shared_ptr");
+
+        const auto bumped = runtime.pcallWord("bump-health", {value});
+        requireOk(bumped, "host function with typed userdata");
+        require(player->health == 41, "host function should mutate the shared userdata object");
+        require(requireInt(bumped.values.at(0), "bump-health") == 41,
+                "host function should return the updated health");
+
+        runtime.setGlobalUserData("player", player, "Player");
+        require(runtime.getGlobalUserData<Player>("player", "Player") == player,
+                "typed globals should round-trip through EzRuntime");
+
+        const auto enemy = makeUserDataValue(std::make_shared<Enemy>(Enemy{7}), "Enemy");
+        require(!runtime.isUserData<Player>(enemy), "a different C++ type must not match");
+        require(!runtime.isUserData<Player>(enemy, "Player"), "a different type name must not match");
+        requireError(runtime.pcallWord("bump-health", {enemy}),
+                      "Expected userdata of type 'Player', got 'Enemy'",
+                      "wrong userdata type in a host function");
+
+        runtime.pushUserData(player, "Player");
+        const auto pushed = runtime.rawInterpreter().stack().pop();
+        require(runtime.getUserData<Player>(pushed, "Player") == player,
+                "typed pushUserData should preserve type metadata");
+
+        const StackValue legacy = StackValue{std::make_shared<EzUserData>(EzUserData{
+            .handle = player,
+            .typeName = "Player"
+        })};
+        require(runtime.isUserData<Player>(legacy, "Player"),
+                "legacy string-typed userdata should still work with an explicit name");
+        require(!runtime.isUserData<Player>(legacy),
+                "legacy string-typed userdata should require an explicit name");
+    }
 }
 
 int main() {
@@ -1064,6 +1130,7 @@ int main() {
         {"nativeWordErrorsAreWrappedAsRuntimeErrors", nativeWordErrorsAreWrappedAsRuntimeErrors},
         {"pcallWordInModuleKeepsModulesApart", pcallWordInModuleKeepsModulesApart},
         {"valuesCrossTheBoundaryIntact", valuesCrossTheBoundaryIntact},
+        {"typedUserDataHelpersWork", typedUserDataHelpersWork},
         {"emptyArrayLiteralIsATable", emptyArrayLiteralIsATable},
         {"tableHelpersRoundTrip", tableHelpersRoundTrip},
         {"tableValuesFollowKeyOrder", tableValuesFollowKeyOrder},

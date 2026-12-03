@@ -345,6 +345,33 @@ runtimeB.setGlobalEnvironment(sharedEnv);
 EzLang includes userdata support for passing opaque host-owned values through the runtime.
 This is intended for things like engine objects, handles, sockets, files, or game entities.
 
+Typed helpers record the C++ type alongside the host-visible type name, so host functions can
+check the incoming value before casting it:
+
+```cpp
+struct Player { int health = 100; };
+
+auto player = std::make_shared<Player>();
+runtime.setGlobalUserData("player", player, "Player");
+
+runtime.registerHostFunction("player-heal", 1, [](const std::vector<StackValue>& args) {
+    auto target = getUserData<Player>(args[0], "Player");
+    target->health += std::get<int>(args[1]);
+    return std::vector<StackValue>{StackValue{target->health}};
+});
+
+auto result = runtime.pcallWord("heal-player", {
+    makeUserDataValue(player, "Player"),
+    StackValue{15}
+});
+```
+
+`isUserData<T>(...)`, `getUserData<T>(...)`, `setGlobalUserData<T>(...)`, and
+`getGlobalUserData<T>(...)` are available on `EzRuntime` and `Interpreter`. Raw
+`std::shared_ptr<void>` userdata remains supported for existing hosts.
+
+Detailed behavior is documented in [docs/API.md](docs/API.md).
+
 ---
 
 ## Errors
@@ -506,7 +533,6 @@ The CTest suite covers three layers:
 ### Near Term
 - more host integration patterns and embedding recipes
 - more table helpers
-- better userdata ergonomics
 - qualified module access and richer module tooling
 
 ### Mid Term
