@@ -223,7 +223,7 @@ namespace {
             {"lexical_words.ez", "behaviour"},
 
             {"module_environments.ez", "behaviour"},
-            {"return_classify.ez", "compile"},
+
             {"string_escapes.ez", "behaviour"},
             {"table_basic.ez", "compile"},
             {"table_helpers.ez", "compile"},
@@ -406,6 +406,9 @@ namespace {
             {"while with an empty stack",
              "while do\n  1 print\nend\n",
              "WHILE condition stack underflow"},
+            {"return outside a word",
+             "return\n",
+             "'return' used outside of a word"},
             {"break outside a loop",
              "break\n",
              "used outside of the loop"},
@@ -426,6 +429,71 @@ namespace {
             check(vm.message.find(testCase.expected) != std::string::npos,
                   testCase.name + ": the VM's message should say '" + testCase.expected +
                       "', was '" + vm.message + "'");
+        }
+    }
+
+    /**
+     * `return` leaves the word, from wherever it is written.
+     *
+     * The VM compiles it to the same RET that ends every body, so the cases
+     * worth pinning are the ones a jump could get wrong: a return inside an
+     * `if` inside a loop, a return in a body that has a word definition after
+     * it, and a return with nothing left to do.
+     */
+    void bothEnginesReturnTheSameWay() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"return from inside an if inside a loop",
+             "word find-first 0\n"
+             "    1 let i\n"
+             "    1 while i 6 < do\n"
+             "        i 3 = if\n"
+             "            i\n"
+             "            return\n"
+             "        endif\n"
+             "        i 1 + set i\n"
+             "    end\n"
+             "    -1\n"
+             "end\n"
+             "find-first print\n",
+             "3\n"},
+            {"return leaves the rest of the body unrun",
+             "word early 0\n"
+             "    1 print\n"
+             "    return\n"
+             "    2 print\n"
+             "end\n"
+             "early\n",
+             "1\n"},
+            {"a body that ends in a return",
+             "word ends 0\n"
+             "    7 print\n"
+             "    return\n"
+             "end\n"
+             "ends\n"
+             "8 print\n",
+             "7\n8\n"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(interpreted.ok, testCase.name + ": the interpreter should run this: " +
+                                      interpreted.phase + " " + interpreted.message);
+            check(vm.ok, testCase.name + ": the VM should run this: " +
+                             vm.phase + " " + vm.message);
+            check(interpreted.output == testCase.expected,
+                  testCase.name + ": the interpreter's output should be '" + testCase.expected +
+                      "', was '" + interpreted.output + "'");
+            check(vm.output == testCase.expected,
+                  testCase.name + ": the VM's output should be '" + testCase.expected +
+                      "', was '" + vm.output + "'");
         }
     }
 
@@ -471,6 +539,7 @@ int main() {
     theInterpreterAndTheVmAgreeOnEveryScript();
     bothEnginesRefuseTheSameVariableMistakes();
     bothEnginesRefuseTheSameControlFlowMistakes();
+    bothEnginesReturnTheSameWay();
     everyRecordedGapStillFailsTheWayItIsRecorded();
 
     std::cout << (failures == 0 ? "  ok   " : "  FAIL ") << (checks - failures) << "/" << checks

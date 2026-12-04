@@ -35,7 +35,8 @@ namespace {
                      const std::vector<Token>& tokens,
                      std::unordered_map<std::string, int32_t>& nameConstants,
                      const std::unordered_map<std::string, int32_t>& words,
-                     std::vector<LoopPatch>& loops);
+                     std::vector<LoopPatch>& loops,
+                     int wordDepth);
 
     /**
      * Finds the index of the `end` that closes the block starting at `from`.
@@ -203,7 +204,7 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens) {
     }
 
     std::vector<LoopPatch> loops;
-    compileInto(program, tokens, nameConstants, words, loops);
+    compileInto(program, tokens, nameConstants, words, loops, 0);
 
     // The trailing halt belongs to no token.
     program.code.emplace_back(OpCode::HLT);
@@ -217,7 +218,8 @@ namespace {
                      const std::vector<Token>& tokens,
                      std::unordered_map<std::string, int32_t>& nameConstants,
                      const std::unordered_map<std::string, int32_t>& words,
-                     std::vector<LoopPatch>& loops) {
+                     std::vector<LoopPatch>& loops,
+                     int wordDepth) {
         // Each instruction remembers which token produced it, so the VM can
         // report a failure at the source position instead of only an opcode
         // name.
@@ -277,6 +279,22 @@ namespace {
             // ------------------- Maths -----------------------
             case TokenType::ADD: {
                 emit(Instruction(OpCode::ADD), tokenIndex);
+                break;
+            }
+            // `return` leaves the word: the same RET that ends every body, so a
+            // return in the middle of one needs nothing extra. At the top level
+            // there is no word to return from, which the interpreter refuses
+            // too, so the VM refuses it with the same words.
+            case TokenType::RETURN: {
+                if (wordDepth == 0) {
+                    throw EzException(EzError{
+                        .phase = EzErrorPhase::Runtime,
+                        .message = "[ERROR]: 'return' used outside of a word",
+                        .module = token.module, .line = token.line, .column = token.column,
+                        .snippet = {}
+                    });
+                }
+                emit(Instruction(OpCode::RET), tokenIndex);
                 break;
             }
             // `break` leaves the innermost loop; `continue` goes back to its
@@ -374,7 +392,7 @@ namespace {
                 const std::vector<Token> ifBranch(
                     tokens.begin() + static_cast<long>(tokenIndex + 1),
                     tokens.begin() + static_cast<long>(branches.ifEnd));
-                compileInto(program, ifBranch, nameConstants, words, loops);
+                compileInto(program, ifBranch, nameConstants, words, loops, wordDepth);
                 for (std::size_t i = falseJump + 1; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += tokenIndex + 1;
                 }
@@ -391,7 +409,7 @@ namespace {
                     tokens.begin() + static_cast<long>(elseStart),
                     tokens.begin() + static_cast<long>(branches.endToken));
                 const std::size_t firstInstruction = program.code.size();
-                compileInto(program, elseBranch, nameConstants, words, loops);
+                compileInto(program, elseBranch, nameConstants, words, loops, wordDepth);
                 for (std::size_t i = firstInstruction; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += elseStart;
                 }
@@ -419,7 +437,7 @@ namespace {
                 const std::vector<Token> condition(
                     tokens.begin() + static_cast<long>(tokenIndex + 1),
                     tokens.begin() + static_cast<long>(loop.doToken));
-                compileInto(program, condition, nameConstants, words, loops);
+                compileInto(program, condition, nameConstants, words, loops, wordDepth);
                 for (std::size_t i = conditionStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += tokenIndex + 1;
                 }
@@ -438,7 +456,7 @@ namespace {
                 const std::vector<Token> body(
                     tokens.begin() + static_cast<long>(loop.doToken + 1),
                     tokens.begin() + static_cast<long>(loop.endToken));
-                compileInto(program, body, nameConstants, words, loops);
+                compileInto(program, body, nameConstants, words, loops, wordDepth);
                 for (std::size_t i = bodyStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += loop.doToken + 1;
                 }
@@ -523,7 +541,7 @@ namespace {
                                                     tokens.begin() + static_cast<long>(end));
                 const std::size_t firstInstruction = program.code.size();
                 std::vector<LoopPatch> wordLoops; // a body starts outside any loop
-                compileInto(program, bodyTokens, nameConstants, words, wordLoops);
+                compileInto(program, bodyTokens, nameConstants, words, wordLoops, wordDepth + 1);
 
                 // Every body ends with a return, so a call can never fall out of
                 // the end of its own body into the code that follows.
