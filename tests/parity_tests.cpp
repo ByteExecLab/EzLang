@@ -214,7 +214,6 @@ namespace {
             // A block gets a frame of its own in the interpreter, so a `let`
             // inside a loop body starts fresh each time round; the VM has one
             // frame per call, so the second iteration rebinds.
-            {"block_scope.ez", "behaviour"},
             // A word defined inside a call is lexical there; the VM still
             // registers every definition as module-wide, so `greet` stays the
             // nested one after the call returns.
@@ -627,6 +626,101 @@ namespace {
     }
 
     /**
+     * A block is a frame, and the frames come back the way they went out.
+     *
+     * The interpreter gives every block its own frame; the VM now does too, and
+     * the cases worth pinning are the ones a frame stack can get wrong: a
+     * binding that must not survive its block, one that is fresh each time
+     * round a loop, and every way out of a block - `break`, `continue` and
+     * `return` - leaving no frame behind for the next call.
+     */
+    void bothEnginesScopeBlocksTheSameWay() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"a binding does not survive its block",
+             "1 1 = if\n"
+             "    42 let only\n"
+             "    only print\n"
+             "endif\n"
+             "7 let after\n"
+             "after print\n",
+             "42\n7\n"},
+            {"a loop's binding is fresh each time round",
+             "5 while dup 0 > do\n"
+             "    let i\n"
+             "    i print\n"
+             "    i 1 -\n"
+             "end\n"
+             "drop\n",
+             "5\n4\n3\n2\n1\n"},
+            {"break leaves the body's frame",
+             "word run 0\n"
+             "    0 let total\n"
+             "    10 while dup 0 > do\n"
+             "        dup 5 = if\n"
+             "            break\n"
+             "        endif\n"
+             "        total 1 + set total\n"
+             "        1 -\n"
+             "    end\n"
+             "    drop\n"
+             "    total print\n"
+             "end\n"
+             "run\n"
+             "run\n",
+             "5\n5\n"},
+            {"continue leaves the body's frame",
+             "word odds 0\n"
+             "    5 while dup 0 > do\n"
+             "        let i\n"
+             "        i 1 -\n"
+             "        i 2 % 0 = if\n"
+             "            continue\n"
+             "        endif\n"
+             "        i print\n"
+             "    end\n"
+             "    drop\n"
+             "end\n"
+             "odds\n",
+             "5\n3\n1\n"},
+            {"return from inside a block leaves every frame",
+             "word pick 0\n"
+             "    1 1 = if\n"
+             "        99 let inner\n"
+             "        inner\n"
+             "        return\n"
+             "    endif\n"
+             "    0\n"
+             "end\n"
+             "pick print\n"
+             "pick print\n"
+             "5 print\n",
+             "99\n99\n5\n"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(interpreted.ok, testCase.name + ": the interpreter should run this: " +
+                                      interpreted.phase + " " + interpreted.message);
+            check(vm.ok, testCase.name + ": the VM should run this: " +
+                             vm.phase + " " + vm.message);
+            check(interpreted.output == testCase.expected,
+                  testCase.name + ": the interpreter's output should be '" + testCase.expected +
+                      "', was '" + interpreted.output + "'");
+            check(vm.output == testCase.expected,
+                  testCase.name + ": the VM's output should be '" + testCase.expected +
+                      "', was '" + vm.output + "'");
+        }
+    }
+
+    /**
      * A gap is recorded for the right reason.
      *
      * A script listed as a compile gap must fail on the VM at compile time: if
@@ -671,6 +765,7 @@ int main() {
     bothEnginesReturnTheSameWay();
     bothEnginesCallTheSameNatives();
     bothEnginesBuildTheSameTables();
+    bothEnginesScopeBlocksTheSameWay();
     everyRecordedGapStillFailsTheWayItIsRecorded();
 
     std::cout << (failures == 0 ? "  ok   " : "  FAIL ") << (checks - failures) << "/" << checks

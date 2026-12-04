@@ -82,6 +82,17 @@ enum class OpCode {
      * their own token types: `array-get` is not an identifier, so nothing can
      * look it up in the host's registry.
      */
+    /**
+     * A block's frame: pushed when a body is entered, dropped when it is left.
+     *
+     * `BLOCK_ENTER` also carries how many frames are left to the word that owns
+     * the block, so that leaving a loop from inside it - by `break`, `return`
+     * or an error - can put every frame it opened back. `BLOCK_LEAVE` drops
+     * the innermost, and leaves the word's own frame alone if there is none.
+     */
+    BLOCK_ENTER,
+    BLOCK_LEAVE,
+
     ARRAY_LEN,
     ARRAY_GET,
     ARRAY_SET,
@@ -202,6 +213,8 @@ inline const char* toString(OpCode op) {
         case OpCode::ARRAY_END:     return "ARRAY_END";
         case OpCode::STRUCT_START:  return "STRUCT_START";
         case OpCode::STRUCT_END:    return "STRUCT_END";
+        case OpCode::BLOCK_ENTER:   return "BLOCK_ENTER";
+        case OpCode::BLOCK_LEAVE:   return "BLOCK_LEAVE";
         case OpCode::ARRAY_LEN:     return "ARRAY_LEN";
         case OpCode::ARRAY_GET:     return "ARRAY_GET";
         case OpCode::ARRAY_SET:     return "ARRAY_SET";

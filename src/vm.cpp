@@ -34,6 +34,22 @@ namespace {
     }
 }
 
+void VM::leaveBlockFrame() {
+    if (m_blockFrameIndex.empty()) {
+        return;
+    }
+
+    const std::size_t index = m_blockFrameIndex.back();
+    // Never past the caller's own frames: those are not this body's to drop.
+    if (index == 0 || (!m_frames.empty() && index <= m_frames.back().blockBase)) {
+        return;
+    }
+
+    m_frames.erase(m_frames.begin() + static_cast<long>(index));
+    m_blockFrameIndex.pop_back();
+    m_blockOwners.pop_back();
+}
+
 bool VM::isTruly(const StackValue& value) {
     if (std::holds_alternative<std::monostate>(value)) {
         return false; // nil is always false
@@ -200,6 +216,26 @@ void VM::run() {
                 catch (const std::exception& e) {
                     throw fail(e.what());
                 }
+                advanceIP();
+                break;
+            }
+            // --------------------- Blocks ------------------------
+            //
+            // A block is a frame, as in the interpreter: a `let` inside one
+            // belongs to it, is gone when it is left, and is fresh the next
+            // time round a loop. The frame that owns it is carried in the
+            // instruction, so leaving the block can drop exactly one frame and
+            // no further.
+            case OpCode::BLOCK_ENTER: {
+                m_frames.emplace_back();
+                m_blockFrameIndex.push_back(m_frames.size() - 1);
+                m_blockOwners.push_back(static_cast<std::size_t>(ins.argInt));
+                advanceIP();
+                break;
+            }
+
+            case OpCode::BLOCK_LEAVE: {
+                leaveBlockFrame();
                 advanceIP();
                 break;
             }
@@ -697,6 +733,12 @@ void VM::run() {
             }
             // ---------------------- Words ----------------------
             case OpCode::JUMP: {
+                // A break drops the loop body's frame on its way out; an
+                // ordinary jump over an if branch has no frame of its own to
+                // drop, and leaves its count at zero.
+                for (int32_t i = 0; i < ins.argIndex; ++i) {
+                    leaveBlockFrame();
+                }
                 m_ip += static_cast<std::size_t>(ins.argInt);
                 break;
             }
@@ -752,6 +794,7 @@ void VM::run() {
                 Frame frame;
                 frame.returnIp = m_ip + 1;
                 frame.word = word.name;
+                frame.blockBase = m_blockFrameIndex.size();
                 m_frames.push_back(std::move(frame));
 
                 m_ip = word.entry;
@@ -764,6 +807,15 @@ void VM::run() {
                     return;
                 }
 
+                // Blocks a return jumped out of are still open; the call's own
+                // frame goes with them. Everything back to the caller, then.
+                while (m_frames.size() > 1) {
+                    if (m_blockFrameIndex.empty() ||
+                        m_blockFrameIndex.size() <= m_frames.back().blockBase) {
+                        break;
+                    }
+                    leaveBlockFrame();
+                }
                 const std::size_t returnIp = m_frames.back().returnIp;
                 m_frames.pop_back();
                 m_ip = returnIp;

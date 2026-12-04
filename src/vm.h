@@ -87,6 +87,15 @@ private:
 
         /** The word this frame is running, for a failure's message. */
         std::string word;
+
+        /**
+         * How many block frames were open when the call was made.
+         *
+         * A block cannot be left past this: those frames belong to the caller,
+         * and a body that dropped one would be reaching into its caller's
+         * locals.
+         */
+        std::size_t blockBase = 0;
     };
 
     /**
@@ -118,6 +127,21 @@ private:
     /** Where each open `[` and `{` began, so a literal can collect its own items. */
     std::vector<std::size_t> m_arrayMarks;
     std::vector<std::size_t> m_structMarks;
+
+    /**
+     * The block frames open right now, one entry per frame the VM holds: where
+     * the frame sits in `m_frames`, and which instruction opened it. They nest,
+     * so they are a stack, kept in step with the frames they describe.
+     *
+     * The frame's index is recorded rather than assumed to be the top: a frame
+     * push and the stack are maintained separately, and a mismatch here showed
+     * up as the VM popping the program's own frame and losing its place.
+     */
+    std::vector<std::size_t> m_blockFrameIndex;
+    std::vector<std::size_t> m_blockOwners;
+
+    /** Drops the innermost block frame, unless it belongs to a caller. */
+    void leaveBlockFrame();
 
     NativeLookup m_nativeLookup;
     Interpreter* m_nativeHost = nullptr;

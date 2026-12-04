@@ -30,7 +30,29 @@ namespace {
     struct LoopPatch {
         std::size_t breakJump = 0;
         std::size_t continueTarget = 0;
+
+        /**
+         * How many blocks were open when the loop began.
+         *
+         * A `continue` leaves every frame opened since - the body's own and any
+         * inside it - and no further, so it needs to know where the loop's
+         * outer blocks end.
+         */
+        int frameDepth = 0;
     };
+
+    /** Where the running word's own frame was opened, innermost last. */
+    std::vector<std::size_t> wordFrames;
+
+    /**
+     * The instruction that opened the frame enclosing the code being compiled.
+     *
+     * A block records this when it opens, so that a `break` or a `return` from
+     * inside it can drop every frame back to the word and no further.
+     */
+    std::size_t wordFrameStart(const int wordDepth) {
+        return wordFrames.empty() ? 0 : wordFrames.back();
+    }
 
     void compileInto(BytecodeProgram& program,
                      const std::vector<Token>& tokens,
@@ -38,7 +60,8 @@ namespace {
                      const std::unordered_map<std::string, int32_t>& words,
                      const std::unordered_set<std::string>& natives,
                      std::vector<LoopPatch>& loops,
-                     int wordDepth);
+                     int wordDepth,
+                     int blockDepth);
 
     /**
      * Finds the index of the `end` that closes the block starting at `from`.
@@ -211,7 +234,7 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     std::unordered_set<std::string> natives(nativeNames.begin(), nativeNames.end());
 
     std::vector<LoopPatch> loops;
-    compileInto(program, tokens, nameConstants, words, natives, loops, 0);
+    compileInto(program, tokens, nameConstants, words, natives, loops, 0, 0);
 
     // The trailing halt belongs to no token.
     program.code.emplace_back(OpCode::HLT);
@@ -227,7 +250,8 @@ namespace {
                      const std::unordered_map<std::string, int32_t>& words,
                      const std::unordered_set<std::string>& natives,
                      std::vector<LoopPatch>& loops,
-                     int wordDepth) {
+                     int wordDepth,
+                     int blockDepth) {
         // Each instruction remembers which token produced it, so the VM can
         // report a failure at the source position instead of only an opcode
         // name.
@@ -302,6 +326,12 @@ namespace {
                         .snippet = {}
                     });
                 }
+                // A return from inside blocks leaves the frames they opened on
+                // its way out. The word's own frame is not dropped here: RET
+                // takes the whole call with it.
+                for (int depth = 0; depth < blockDepth; ++depth) {
+                    emit(Instruction(OpCode::BLOCK_LEAVE), tokenIndex);
+                }
                 emit(Instruction(OpCode::RET), tokenIndex);
                 break;
             }
@@ -332,7 +362,14 @@ namespace {
                         .snippet = {}
                     });
                 }
+                // `continue` jumps back to the condition, which is outside the
+                // body's frame, so the frames opened since the loop began go
+                // with it - one leave for each, then the jump.
                 const auto target = static_cast<int32_t>(loops.back().continueTarget);
+                for (int depth = static_cast<int>(loops.size()) - 1;
+                     depth > loops.back().frameDepth; --depth) {
+                    emit(Instruction(OpCode::BLOCK_LEAVE), tokenIndex);
+                }
                 emit(Instruction(OpCode::JUMP, target - static_cast<int32_t>(program.code.size())),
                      tokenIndex);
                 break;
@@ -391,6 +428,10 @@ namespace {
             // are compiled inline, one after the other, and the `if` branch
             // jumps over the `else` branch once it has run.
             case TokenType::IF: {
+                // Each branch is a block with a frame of its own, entered where
+                // it is written and left at its end. The two openings are emitted
+                // first so the branch bodies, which are compiled in place, land
+                // after them.
                 const std::size_t falseJump = program.code.size();
                 emit(Instruction(OpCode::JUMP_IF_FALSE, 0), tokenIndex);
 
@@ -400,10 +441,16 @@ namespace {
                 const std::vector<Token> ifBranch(
                     tokens.begin() + static_cast<long>(tokenIndex + 1),
                     tokens.begin() + static_cast<long>(branches.ifEnd));
-                compileInto(program, ifBranch, nameConstants, words, natives, loops, wordDepth);
-                for (std::size_t i = falseJump + 1; i < program.code.size(); ++i) {
+                const std::size_t ifEnter = program.code.size();
+                emit(Instruction(OpCode::BLOCK_ENTER, 0), tokenIndex);
+                const std::size_t ifBodyStart = program.code.size();
+                compileInto(program, ifBranch, nameConstants, words, natives, loops, wordDepth,
+                            blockDepth + 1);
+                for (std::size_t i = ifBodyStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += tokenIndex + 1;
                 }
+                const std::size_t ifLeave = program.code.size();
+                emit(Instruction(OpCode::BLOCK_LEAVE), branches.endToken);
 
                 std::size_t endJump = 0;
                 if (branches.hasElse) {
@@ -416,11 +463,16 @@ namespace {
                 const std::vector<Token> elseBranch(
                     tokens.begin() + static_cast<long>(elseStart),
                     tokens.begin() + static_cast<long>(branches.endToken));
+                const std::size_t elseEnter = program.code.size();
+                emit(Instruction(OpCode::BLOCK_ENTER, 0), branches.elseToken);
                 const std::size_t firstInstruction = program.code.size();
-                compileInto(program, elseBranch, nameConstants, words, natives, loops, wordDepth);
+                compileInto(program, elseBranch, nameConstants, words, natives, loops, wordDepth,
+                            blockDepth + 1);
                 for (std::size_t i = firstInstruction; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += elseStart;
                 }
+                const std::size_t elseLeave = program.code.size();
+                emit(Instruction(OpCode::BLOCK_LEAVE), branches.endToken);
 
                 // A false condition lands on the else branch, which is the
                 // instruction after everything compiled so far when there is
@@ -428,8 +480,18 @@ namespace {
                 program.code[falseJump].argInt =
                     static_cast<int32_t>((branches.hasElse ? endJump + 1 : program.code.size()) - falseJump);
                 if (branches.hasElse) {
+                    // Over the else branch, and over its frame's own leave: a
+                    // branch that never ran must not drop a frame it never took.
                     program.code[endJump].argInt =
-                        static_cast<int32_t>(program.code.size() - endJump);
+                        static_cast<int32_t>(elseLeave + 1 - endJump);
+                }
+
+                // Both frames are filled in once their leave instructions exist:
+                // how far back the owning word's frame is, and where the body
+                // ends. A `break` or `return` from inside reads them.
+                for (const std::size_t enter : {ifEnter, elseEnter}) {
+                    program.code[enter].argInt = static_cast<int32_t>(enter - wordFrameStart(wordDepth));
+                    program.code[enter].argIndex = static_cast<int32_t>(enter < elseEnter ? ifLeave : elseLeave);
                 }
 
                 tokenIndex = branches.endToken; // the `endif` is not a statement
@@ -445,7 +507,8 @@ namespace {
                 const std::vector<Token> condition(
                     tokens.begin() + static_cast<long>(tokenIndex + 1),
                     tokens.begin() + static_cast<long>(loop.doToken));
-                compileInto(program, condition, nameConstants, words, natives, loops, wordDepth);
+                compileInto(program, condition, nameConstants, words, natives, loops, wordDepth,
+                            blockDepth);
                 for (std::size_t i = conditionStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += tokenIndex + 1;
                 }
@@ -453,35 +516,52 @@ namespace {
                 const std::size_t exitJump = program.code.size();
                 emit(Instruction(OpCode::JUMP_IF_FALSE_WHILE, 0), loop.doToken);
 
+                // The loop body is one block, so a `let` in it is gone once the
+                // loop is: the interpreter gives the body a frame too, and it
+                // must not outlive the loop.
+                const std::size_t loopEnter = program.code.size();
+                emit(Instruction(OpCode::BLOCK_ENTER, 0), loop.doToken);
+
                 // `break` inside the body jumps past the loop, and `continue`
                 // jumps back to the condition: both need the loop's ends, which
                 // are only known once the body has been compiled, so a break
                 // leaves a placeholder to patch here.
                 const std::size_t breaksBefore = loopBreaks.size();
-                loops.push_back(LoopPatch{.breakJump = 0, .continueTarget = conditionStart});
+                loops.push_back(LoopPatch{.breakJump = 0, .continueTarget = conditionStart,
+                                          .frameDepth = static_cast<int>(loops.size())});
 
                 const std::size_t bodyStart = program.code.size();
                 const std::vector<Token> body(
                     tokens.begin() + static_cast<long>(loop.doToken + 1),
                     tokens.begin() + static_cast<long>(loop.endToken));
-                compileInto(program, body, nameConstants, words, natives, loops, wordDepth);
+                compileInto(program, body, nameConstants, words, natives, loops, wordDepth,
+                            blockDepth + 1);
                 for (std::size_t i = bodyStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += loop.doToken + 1;
                 }
                 loops.pop_back();
 
+                // Leave the body's frame before the loop goes round again.
+                emit(Instruction(OpCode::BLOCK_LEAVE), loop.endToken);
+
                 // Back to the condition, then past the loop when it is false.
                 emit(Instruction(OpCode::JUMP, static_cast<int32_t>(conditionStart) -
                                                            static_cast<int32_t>(program.code.size())),
                      loop.endToken);
-                program.code[exitJump].argInt = static_cast<int32_t>(program.code.size() - exitJump);
+                const std::size_t loopEnd = program.code.size();
+                program.code[exitJump].argInt = static_cast<int32_t>(loopEnd - exitJump);
 
-                // Every break compiled since this loop opened belongs to it.
+                // Every break compiled since this loop opened belongs to it, and
+                // a break leaves the body's frame on its way out.
                 for (std::size_t i = breaksBefore; i < loopBreaks.size(); ++i) {
                     const std::size_t at = loopBreaks[i];
-                    program.code[at].argInt = static_cast<int32_t>(program.code.size() - at);
+                    program.code[at].argInt = static_cast<int32_t>(loopEnd - at);
+                    program.code[at].argIndex = 1; // drop the frame, then jump
                 }
                 loopBreaks.resize(breaksBefore);
+
+                program.code[loopEnter].argInt = static_cast<int32_t>(loopEnter - wordFrameStart(wordDepth));
+                program.code[loopEnter].argIndex = static_cast<int32_t>(loopEnd);
 
                 tokenIndex = loop.endToken;
                 break;
@@ -536,10 +616,13 @@ namespace {
                 const std::size_t skipAt = program.code.size();
                 emit(Instruction(OpCode::JUMP_FORWARD), tokenIndex);
 
-                // The body starts at the first instruction after the jump:
-                // the header emits nothing of its own.
+                // The body starts at the first instruction after the jump: the
+                // frame its locals live in. A block inside it needs to know
+                // which frame belongs to the word, which is this one.
                 const std::size_t bodyStart = program.code.size();
                 program.words[static_cast<std::size_t>(wordIndex)].entry = bodyStart;
+                wordFrames.push_back(bodyStart);
+                emit(Instruction(OpCode::BLOCK_ENTER, 0), tokenIndex);
 
                 // A body is ordinary code, so it goes through the same routine.
                 // It is compiled from the tokens after the header, and its
@@ -549,7 +632,7 @@ namespace {
                                                     tokens.begin() + static_cast<long>(end));
                 const std::size_t firstInstruction = program.code.size();
                 std::vector<LoopPatch> wordLoops; // a body starts outside any loop
-                compileInto(program, bodyTokens, nameConstants, words, natives, wordLoops, wordDepth + 1);
+                compileInto(program, bodyTokens, nameConstants, words, natives, wordLoops, wordDepth + 1, 0);
 
                 // Every body ends with a return, so a call can never fall out of
                 // the end of its own body into the code that follows.
@@ -559,6 +642,7 @@ namespace {
                 }
 
                 program.words[static_cast<std::size_t>(wordIndex)].length = program.code.size() - bodyStart;
+                wordFrames.pop_back();
 
                 // The jump must land on the first body instruction, or a call
                 // would skip the body and jump over the definition again.
