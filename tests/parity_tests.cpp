@@ -1,0 +1,775 @@
+//
+// Interpreter/VM parity.
+//
+// The interpreter is the semantic reference. The VM is only trustworthy when a
+// program produces the same observable result on both, so this test runs every
+// script in tests/*.ez through both engines and compares what a host would see:
+// the text written to the sink, and the shape of the failure if there was one.
+//
+// It is written to fail. A script the VM cannot compile is a parity gap, not a
+// skip: that is the whole point, and the gap list below is the honest count.
+//
+// How to use it:
+//   - a script that passes on both is silent;
+//   - a script the VM cannot compile is a *compile gap*;
+//   - a script that compiles but disagrees is a *behaviour gap*.
+// Both are failures. `knownVmGaps()` records the gaps that existed when this
+// test was written, so the suite reports a real number instead of a wall of red:
+// closing a gap without removing it from that list also fails, so the list
+// cannot rot.
+//
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "EzEngine.h"
+#include "EzError.h"
+#include "EzHostIo.h"
+#include "std/StdIo.h"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+    int failures = 0;
+    int checks = 0;
+
+    void check(const bool condition, const std::string& what) {
+        ++checks;
+        if (!condition) {
+            ++failures;
+            std::cout << "  FAIL " << what << "\n";
+        }
+    }
+
+    const char* phaseName(const EzErrorPhase phase) {
+        switch (phase) {
+            case EzErrorPhase::Load:     return "load";
+            case EzErrorPhase::Tokenize: return "tokenize";
+            case EzErrorPhase::Parse:    return "parse";
+            case EzErrorPhase::Runtime:  return "runtime";
+        }
+        return "unknown";
+    }
+
+    /** What one engine produced: its output text, or the phase and message it failed with. */
+    struct Outcome {
+        bool ok = false;
+        std::string output;
+        std::string phase;
+        std::string message;
+
+        [[nodiscard]] std::string describe() const {
+            if (ok) {
+                return "ok, output [" + output + "]";
+            }
+            return phase + ": " + message;
+        }
+    };
+
+    /** Every script under tests/, declared before the runners that use it. */
+    std::vector<fs::path> scripts();
+
+    /** The same run as runOn, from source text a test wrote itself. */
+    Outcome runSource(const std::string& source, const std::string& moduleName, const bool useVm) {
+        Outcome outcome;
+
+        EzEngineConfig config;
+        config.nativeRegistrars = {registerStdIo};
+        EzEngine engine(config);
+
+        EzCompiledProgram compiled;
+        try {
+            compiled = engine.compile(source, moduleName);
+        } catch (const EzException& failure) {
+            outcome.phase = phaseName(failure.error().phase);
+            outcome.message = failure.error().message;
+            return outcome;
+        }
+
+        std::string captured;
+        EzHostIo sink;
+        sink.write = [&captured](const std::string& text) { captured += text; };
+
+        try {
+            if (useVm) {
+                engine.runVm(compiled, sink);
+            } else {
+                engine.runInterpreted(compiled, sink);
+            }
+            outcome.ok = true;
+            outcome.output = captured;
+        } catch (const EzException& failure) {
+            outcome.phase = phaseName(failure.error().phase);
+            outcome.message = failure.error().message;
+        }
+
+        return outcome;
+    }
+
+    Outcome runOn(const fs::path& script, const bool useVm) {
+        Outcome outcome;
+
+        std::ifstream in(script, std::ios::binary);
+        std::ostringstream buffer;
+        buffer << in.rdbuf();
+        const std::string source = buffer.str();
+
+        EzEngineConfig config;
+        config.nativeRegistrars = {registerStdIo};
+        config.importResolver = [&script](const std::string& fromModule, const std::string& requested) {
+            // Same rule the CLI uses: a sibling of the importing file, not of
+            // the root script - a nested include resolves against its own
+            // module, or a diamond include would not find the shared leaf.
+            // A nested module resolves against its own file, so the first
+            // match by name is not enough: `common.ez` also matches a sibling
+            // of the root script. Prefer the file under the same directory
+            // tree, and fall back to any match when the resolver is handed a
+            // module the root's tree does not hold.
+            fs::path from = script;
+            if (!fromModule.empty() && fromModule != script.filename().string()) {
+                // Candidates under the root's tree, so `include/common.ez` wins
+                // over a same-named file beside the root.
+                std::vector<fs::path> matches;
+                for (const auto& candidate : scripts()) {
+                    if (candidate.filename().string() == fromModule) {
+                        matches.push_back(candidate);
+                    }
+                }
+                const auto preferred = std::find_if(matches.begin(), matches.end(), [&](const fs::path& c) {
+                    return fs::relative(c, script.parent_path()).string().rfind("..", 0) != 0;
+                });
+                if (preferred != matches.end()) {
+                    from = *preferred;
+                } else if (!matches.empty()) {
+                    from = matches.front();
+                }
+            }
+            const fs::path resolved = from.parent_path() / requested;
+            std::ifstream file(resolved, std::ios::binary);
+            std::ostringstream text;
+            text << file.rdbuf();
+            return EzLoadedModule{.moduleName = resolved.filename().string(), .source = text.str()};
+        };
+        EzEngine engine(config);
+
+        EzCompiledProgram compiled;
+        try {
+            compiled = engine.compile(source, script.filename().string());
+        } catch (const EzException& failure) {
+            outcome.phase = phaseName(failure.error().phase);
+            outcome.message = failure.error().message;
+            return outcome;
+        }
+
+        std::string captured;
+        EzHostIo sink;
+        sink.write = [&captured](const std::string& text) { captured += text; };
+
+        try {
+            if (useVm) {
+                engine.runVm(compiled, sink);
+            } else {
+                engine.runInterpreted(compiled, sink);
+            }
+            outcome.ok = true;
+            outcome.output = captured;
+        } catch (const EzException& failure) {
+            outcome.phase = phaseName(failure.error().phase);
+            outcome.message = failure.error().message;
+        }
+
+        return outcome;
+    }
+
+    /**
+     * Whether the VM refused the program rather than running it wrongly.
+     *
+     * The VM's compiler reports an unsupported token as a Runtime-phase error
+     * because it is reached during a run, so the phase alone cannot tell a
+     * compile gap from a behaviour gap. The message can: it names the token.
+     */
+    bool isVmCompileGap(const Outcome& outcome) {
+        return !outcome.ok &&
+               (outcome.phase == "parse" || outcome.phase == "load" ||
+                outcome.message.find("unsupported token") != std::string::npos);
+    }
+
+    /**
+     * The gaps that existed when this test was written.
+     *
+     * A script named here is expected to disagree; it is not a pass, it is a
+     * counted debt. Close one by fixing the VM and deleting its line.
+     */
+    const std::map<std::string, std::string>& knownVmGaps() {
+        static const std::map<std::string, std::string> gaps = {
+            // A block gets a frame of its own in the interpreter, so a `let`
+            // inside a loop body starts fresh each time round; the VM has one
+            // frame per call, so the second iteration rebinds.
+            // A word defined inside a call is lexical there; the VM still
+            // registers every definition as module-wide, so `greet` stays the
+            // nested one after the call returns.
+            {"lexical_words.ez", "behaviour"},
+
+            {"module_environments.ez", "behaviour"},
+
+
+        };
+        return gaps;
+    }
+
+    /**
+     * Every script under tests/, found next to the executable.
+     *
+     * The build copies nothing, so the test walks up from its own directory
+     * until it finds the repository's tests folder.
+     */
+    std::vector<fs::path> scripts() {
+        std::vector<fs::path> found;
+
+        fs::path dir = fs::current_path();
+        for (int up = 0; up < 6; ++up) {
+            const fs::path candidate = dir / "tests";
+            if (fs::is_directory(candidate)) {
+                // Recursive: a script in a subfolder is still a script, and an
+                // included module has to be findable by name.
+                for (const auto& entry : fs::recursive_directory_iterator(candidate)) {
+                    if (entry.is_regular_file() && entry.path().extension() == ".ez") {
+                        found.push_back(entry.path());
+                    }
+                }
+                break;
+            }
+            dir = dir.parent_path();
+        }
+
+        std::sort(found.begin(), found.end());
+        return found;
+    }
+
+    /**
+     * Both engines run the same program and produce the same observable result.
+     *
+     * This is the test that can fail: every script is checked, so a script the
+     * VM silently mishandles shows up as a mismatch rather than as a green run.
+     */
+    void theInterpreterAndTheVmAgreeOnEveryScript() {
+        const auto all = scripts();
+        check(!all.empty(), "the tests folder should hold at least one script");
+
+        int agreeing = 0;
+        int gaps = 0;
+        std::vector<std::string> unexpected;
+        std::vector<std::string> closed;
+
+        for (const auto& script : all) {
+            const std::string name = script.filename().string();
+            const Outcome interpreted = runOn(script, false);
+            const Outcome vm = runOn(script, true);
+            if (std::getenv("EZLANG_PARITY_VERBOSE")) {
+                std::cout << "    " << name << "\n"
+                          << "      interpreter: " << interpreted.describe() << "\n"
+                          << "      vm         : " << vm.describe() << "\n";
+            }
+
+            const bool same = interpreted.ok == vm.ok &&
+                              interpreted.output == vm.output &&
+                              interpreted.phase == vm.phase &&
+                              interpreted.message == vm.message;
+
+            const auto known = knownVmGaps().find(name);
+            const bool isKnownGap = known != knownVmGaps().end();
+
+            if (same) {
+                ++agreeing;
+                if (isKnownGap) {
+                    closed.push_back(name + " now agrees, remove it from knownVmGaps()");
+                }
+                continue;
+            }
+
+            ++gaps;
+            if (!isKnownGap) {
+                unexpected.push_back(name + "\n      interpreter: " + interpreted.describe() +
+                                     "\n      vm         : " + vm.describe());
+            }
+        }
+
+        for (const auto& line : unexpected) {
+            check(false, "unexpected parity gap: " + line);
+        }
+        for (const auto& line : closed) {
+            check(false, line);
+        }
+
+        check(unexpected.empty(), "every disagreeing script should be a recorded gap");
+
+        // The number itself is reported, so a run says how far the VM really is
+        // rather than just whether it failed.
+        std::cout << "  parity: " << agreeing << "/" << all.size() << " scripts agree, "
+                  << gaps << " known gaps\n";
+
+        check(agreeing + gaps == static_cast<int>(all.size()),
+              "every script should be counted exactly once");
+    }
+
+    /**
+     * The VM's variables refuse the same programs the interpreter refuses.
+     *
+     * A shared number of agreeing scripts is not enough on its own: a VM that
+     * accepted `let x` twice, or a `set` of a name nothing bound, would still
+     * agree on the scripts that never do that. These are the rules the two
+     * engines have to share, checked on each one separately.
+     */
+    void bothEnginesRefuseTheSameVariableMistakes() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        // Top-level statements only: `let` at the top level binds into the
+        // program's own frame, which is the same scope a call's frame is for
+        // these rules.
+        const std::vector<Case> cases = {
+            {"let twice in one call",
+             "1 let x\n2 let x\n",
+             "already a local in this frame"},
+            {"set a name nothing bound",
+             "5 set x\n",
+             "local not defined in this frame"},
+            {"let with an empty stack",
+             "let x\n",
+             "Stack underflow"},
+            {"var twice",
+             "0 var x\n0 var x\n",
+             "has already been defined"},
+            {"var with an empty stack",
+             "var x\n",
+             "expected an initial value"},
+            {"read a global nothing defined",
+             "@nope\n",
+             "Undefined variable"},
+            {"write a global nothing defined",
+             "5 ! nope\n",
+             "Undefined variable"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(!interpreted.ok, testCase.name + ": the interpreter should refuse this");
+            check(!vm.ok, testCase.name + ": the VM should refuse this too");
+            check(interpreted.message.find(testCase.expected) != std::string::npos,
+                  testCase.name + ": the interpreter's message should say '" + testCase.expected +
+                      "', was '" + interpreted.message + "'");
+            check(vm.message.find(testCase.expected) != std::string::npos,
+                  testCase.name + ": the VM's message should say '" + testCase.expected +
+                      "', was '" + vm.message + "'");
+        }
+    }
+
+    /**
+     * Both engines refuse the same control-flow mistakes, with the same words.
+     *
+     * The VM compiles `if`, `while`, `break` and `continue` to jumps, so these
+     * are the cases where the two engines could quietly drift apart: the
+     * interpreter throws at run time and the VM at compile time, but a program
+     * that is wrong must be refused by both and told why in the same words.
+     */
+    void bothEnginesRefuseTheSameControlFlowMistakes() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"if with an empty stack",
+             "if\n  1 print\nendif\n",
+             "Stack underflow: IF condition"},
+            {"while with an empty stack",
+             "while do\n  1 print\nend\n",
+             "WHILE condition stack underflow"},
+            {"array-get past the end",
+             "[ 1 2 ]\n5 array-get\n",
+             "array-get index out of range"},
+            {"array-get on something that is not a table",
+             "5 0 array-get\n",
+             "array-get expects table under index"},
+            {"a struct literal with an odd number of items",
+             "{ \"a\" 1 \"b\" }\n",
+             "Struct literal expects key/value pairs"},
+            {"a struct literal with a key that is not a string",
+             "{ 1 \"one\" }\n",
+             "Struct keys must be strings"},
+            {"return outside a word",
+             "return\n",
+             "'return' used outside of a word"},
+            {"break outside a loop",
+             "break\n",
+             "used outside of the loop"},
+            {"continue outside a loop",
+             "continue\n",
+             "used outside of the loop"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(!interpreted.ok, testCase.name + ": the interpreter should refuse this");
+            check(!vm.ok, testCase.name + ": the VM should refuse this too");
+            check(interpreted.message.find(testCase.expected) != std::string::npos,
+                  testCase.name + ": the interpreter's message should say '" + testCase.expected +
+                      "', was '" + interpreted.message + "'");
+            check(vm.message.find(testCase.expected) != std::string::npos,
+                  testCase.name + ": the VM's message should say '" + testCase.expected +
+                      "', was '" + vm.message + "'");
+        }
+    }
+
+    /**
+     * `return` leaves the word, from wherever it is written.
+     *
+     * The VM compiles it to the same RET that ends every body, so the cases
+     * worth pinning are the ones a jump could get wrong: a return inside an
+     * `if` inside a loop, a return in a body that has a word definition after
+     * it, and a return with nothing left to do.
+     */
+    void bothEnginesReturnTheSameWay() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"return from inside an if inside a loop",
+             "word find-first 0\n"
+             "    1 let i\n"
+             "    1 while i 6 < do\n"
+             "        i 3 = if\n"
+             "            i\n"
+             "            return\n"
+             "        endif\n"
+             "        i 1 + set i\n"
+             "    end\n"
+             "    -1\n"
+             "end\n"
+             "find-first print\n",
+             "3\n"},
+            {"return leaves the rest of the body unrun",
+             "word early 0\n"
+             "    1 print\n"
+             "    return\n"
+             "    2 print\n"
+             "end\n"
+             "early\n",
+             "1\n"},
+            {"a body that ends in a return",
+             "word ends 0\n"
+             "    7 print\n"
+             "    return\n"
+             "end\n"
+             "ends\n"
+             "8 print\n",
+             "7\n8\n"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(interpreted.ok, testCase.name + ": the interpreter should run this: " +
+                                      interpreted.phase + " " + interpreted.message);
+            check(vm.ok, testCase.name + ": the VM should run this: " +
+                             vm.phase + " " + vm.message);
+            check(interpreted.output == testCase.expected,
+                  testCase.name + ": the interpreter's output should be '" + testCase.expected +
+                      "', was '" + interpreted.output + "'");
+            check(vm.output == testCase.expected,
+                  testCase.name + ": the VM's output should be '" + testCase.expected +
+                      "', was '" + vm.output + "'");
+        }
+    }
+
+    /**
+     * A native word runs on the VM, with its arguments and its result.
+     *
+     * The VM has no word table of its own: it hands the call to the
+     * interpreter that owns the natives, moving the stack across. These are
+     * the cases that would catch the handover going wrong: an argument taken,
+     * a value left behind, and a name nothing registered.
+     */
+    void bothEnginesCallTheSameNatives() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"a native takes an argument",
+             "\"one\" sys-write-line\n"
+             "\"two\" sys-write-line\n",
+             "one\ntwo\n"},
+            {"values on the stack survive a native",
+             "42 7\n"
+             "\"text\" sys-write-line\n"
+             "+ print\n",
+             "text\n49\n"},
+            // The condition is `dup 0 >`, not a value left on the stack: a
+            // `while` compares whatever the condition leaves, and a bare value
+            // followed by the loop reads the value below it.
+            {"a native inside a word inside a loop",
+             "word shout 1\n"
+             "    dup 0 > while dup 0 > do\n"
+             "        dup sys-write-line\n"
+             "        1 -\n"
+             "    end\n"
+             "    drop\n"
+             "end\n"
+             "3 shout\n",
+             "1\n"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(interpreted.ok, testCase.name + ": the interpreter should run this: " +
+                                      interpreted.phase + " " + interpreted.message);
+            check(vm.ok, testCase.name + ": the VM should run this: " +
+                             vm.phase + " " + vm.message);
+            check(interpreted.output == testCase.expected,
+                  testCase.name + ": the interpreter's output should be '" + testCase.expected +
+                      "', was '" + interpreted.output + "'");
+            check(vm.output == testCase.expected,
+                  testCase.name + ": the VM's output should be '" + testCase.expected +
+                      "', was '" + vm.output + "'");
+        }
+    }
+
+    /**
+     * Table literals and the accessors agree, including where they refuse.
+     *
+     * A literal is a mark and a collection, so the cases worth pinning are the
+     * ones a mark could get wrong: a literal inside a literal, a value already
+     * on the stack below the mark, and an empty one.
+     */
+    void bothEnginesBuildTheSameTables() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"a literal nested in a literal",
+             "[ 1 [ 2 3 ] ]\n"
+             "dup 0 array-get print\n"
+             "dup 1 array-get dup array-len print 1 array-get print\n"
+             "drop\n",
+             "1\n2\n3\n"},
+            {"an empty literal is a table, not the stack",
+             "99\n"
+             "[ ]\n"
+             "dup array-len print\n"
+             "swap print\n",
+             "0\n99\n"},
+            {"a struct keeps string keys",
+             "{ \"a\" 1 \"b\" \"two\" }\n"
+             "dup \"a\" struct-get print\n"
+             "dup \"b\" struct-get print\n"
+             "\"missing\" struct-get print\n",
+             "1\n\"two\"\nnil\n"},
+            {"array-set leaves the table it changed",
+             "[ 1 2 3 ]\n"
+             "1 99 array-set\n"
+             "dup 1 array-get print\n"
+             "dup array-len print\n"
+             "drop\n",
+             "99\n3\n"},
+            {"a literal built inside a word",
+             "word three 0\n"
+             "    [ 10 20 30 ]\n"
+             "end\n"
+             "three dup array-len print 2 array-get print\n",
+             "3\n30\n"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(interpreted.ok, testCase.name + ": the interpreter should run this: " +
+                                      interpreted.phase + " " + interpreted.message);
+            check(vm.ok, testCase.name + ": the VM should run this: " +
+                             vm.phase + " " + vm.message);
+            check(interpreted.output == testCase.expected,
+                  testCase.name + ": the interpreter's output should be '" + testCase.expected +
+                      "', was '" + interpreted.output + "'");
+            check(vm.output == testCase.expected,
+                  testCase.name + ": the VM's output should be '" + testCase.expected +
+                      "', was '" + vm.output + "'");
+        }
+    }
+
+    /**
+     * A block is a frame, and the frames come back the way they went out.
+     *
+     * The interpreter gives every block its own frame; the VM now does too, and
+     * the cases worth pinning are the ones a frame stack can get wrong: a
+     * binding that must not survive its block, one that is fresh each time
+     * round a loop, and every way out of a block - `break`, `continue` and
+     * `return` - leaving no frame behind for the next call.
+     */
+    void bothEnginesScopeBlocksTheSameWay() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"a binding does not survive its block",
+             "1 1 = if\n"
+             "    42 let only\n"
+             "    only print\n"
+             "endif\n"
+             "7 let after\n"
+             "after print\n",
+             "42\n7\n"},
+            {"a loop's binding is fresh each time round",
+             "5 while dup 0 > do\n"
+             "    let i\n"
+             "    i print\n"
+             "    i 1 -\n"
+             "end\n"
+             "drop\n",
+             "5\n4\n3\n2\n1\n"},
+            {"break leaves the body's frame",
+             "word run 0\n"
+             "    0 let total\n"
+             "    10 while dup 0 > do\n"
+             "        dup 5 = if\n"
+             "            break\n"
+             "        endif\n"
+             "        total 1 + set total\n"
+             "        1 -\n"
+             "    end\n"
+             "    drop\n"
+             "    total print\n"
+             "end\n"
+             "run\n"
+             "run\n",
+             "5\n5\n"},
+            {"continue leaves the body's frame",
+             "word odds 0\n"
+             "    5 while dup 0 > do\n"
+             "        let i\n"
+             "        i 1 -\n"
+             "        i 2 % 0 = if\n"
+             "            continue\n"
+             "        endif\n"
+             "        i print\n"
+             "    end\n"
+             "    drop\n"
+             "end\n"
+             "odds\n",
+             "5\n3\n1\n"},
+            {"return from inside a block leaves every frame",
+             "word pick 0\n"
+             "    1 1 = if\n"
+             "        99 let inner\n"
+             "        inner\n"
+             "        return\n"
+             "    endif\n"
+             "    0\n"
+             "end\n"
+             "pick print\n"
+             "pick print\n"
+             "5 print\n",
+             "99\n99\n5\n"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(interpreted.ok, testCase.name + ": the interpreter should run this: " +
+                                      interpreted.phase + " " + interpreted.message);
+            check(vm.ok, testCase.name + ": the VM should run this: " +
+                             vm.phase + " " + vm.message);
+            check(interpreted.output == testCase.expected,
+                  testCase.name + ": the interpreter's output should be '" + testCase.expected +
+                      "', was '" + interpreted.output + "'");
+            check(vm.output == testCase.expected,
+                  testCase.name + ": the VM's output should be '" + testCase.expected +
+                      "', was '" + vm.output + "'");
+        }
+    }
+
+    /**
+     * A gap is recorded for the right reason.
+     *
+     * A script listed as a compile gap must fail on the VM at compile time: if
+     * it starts failing at runtime instead, the list is describing something
+     * that is no longer true, and a reader trusting it would be misled.
+     */
+    void everyRecordedGapStillFailsTheWayItIsRecorded() {
+        for (const auto& [name, kind] : knownVmGaps()) {
+            // A behaviour gap is one where both engines run and disagree, so
+            // there is no failure to check - only the mismatch above.
+            if (kind == "behaviour") {
+                continue;
+            }
+
+            fs::path script;
+            for (const auto& candidate : scripts()) {
+                if (candidate.filename().string() == name) {
+                    script = candidate;
+                    break;
+                }
+            }
+            check(!script.empty(), "recorded gap '" + name + "' should still exist as a script");
+
+            const Outcome vm = runOn(script, true);
+            check(!vm.ok, "recorded gap '" + name + "' should still fail on the VM");
+            if (kind == "compile") {
+                check(isVmCompileGap(vm),
+                      "recorded gap '" + name + "' should still be a compile gap, was '" +
+                          vm.phase + "': " + vm.message);
+            }
+        }
+    }
+
+}
+
+int main() {
+    std::cout << "Interpreter/VM parity\n";
+
+    theInterpreterAndTheVmAgreeOnEveryScript();
+    bothEnginesRefuseTheSameVariableMistakes();
+    bothEnginesRefuseTheSameControlFlowMistakes();
+    bothEnginesReturnTheSameWay();
+    bothEnginesCallTheSameNatives();
+    bothEnginesBuildTheSameTables();
+    bothEnginesScopeBlocksTheSameWay();
+    everyRecordedGapStillFailsTheWayItIsRecorded();
+
+    std::cout << (failures == 0 ? "  ok   " : "  FAIL ") << (checks - failures) << "/" << checks
+              << " parity checks passed\n";
+
+    return failures == 0 ? 0 : 1;
+}

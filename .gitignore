@@ -1,21 +1,55 @@
-CMakeLists.txt.user
+# ---- Editors and IDEs ------------------------------------------------
+.idea/
+.vscode/
+*.iml
+.cache/
+.directory
+*.swp
+*~
+
+# ---- Build output ----------------------------------------------------
+# CLion writes cmake-build-<preset>; `cmake -B build` writes build/.
+build/
+cmake-build-*/
+cmake-build-debug/
+cmake-build-release/
+out/
 CMakeCache.txt
-CMakeFiles
-CMakeScripts
-Testing
+CMakeFiles/
+CMakeScripts/
+CMakeUserPresets.json
 Makefile
 cmake_install.cmake
 install_manifest.txt
 compile_commands.json
 CTestTestfile.cmake
-_deps
-CMakeUserPresets.json
-cmake-build-debug
-build
+Testing/
+_deps/
 .cmake/
 
+# ---- Compiled artifacts ----------------------------------------------
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+*.dll
+*.so
+*.dylib
+*.pdb
+*.ilk
+*.exp
+ezlang
+
+# ---- Python (the analysis tooling) -----------------------------------
 .venv/
 venv/
 env/
-.idea
-.vscode/
+__pycache__/
+*.py[cod]
+
+# ---- Local scratch ---------------------------------------------------
+*.log
+*.tmp
+*.bak
+.DS_Store

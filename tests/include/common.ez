@@ -1,0 +1,11 @@
+; Shared leaf module for the include-once tests.
+; Included by both left.ez and right.ez, so a diamond include must run it once.
+
+export { common-value, include-count }
+
+0 var include-count
+1 @include-count + ! include-count
+
+word common-value 0
+    41
+end

@@ -2,7 +2,8 @@
 
 This document describes the current host-facing C++ API for embedding EzLang.
 
-For a small end-to-end host example, see [examples/embed_basic.cpp](/examples/embed_basic.cpp).
+For integration recipes, see the [embedding guide](/docs/EMBEDDING.md).
+For runnable host programs, see the [embedding example index](/examples/README.md).
 For a stricter regression-style embedding check, see [tests/embed_smoke.cpp](/tests/embed_smoke.cpp).
 
 The intended flow is:
@@ -15,8 +16,8 @@ The intended flow is:
 6. Initialize once
 7. Call words repeatedly
 
-Each `EzRuntime` gets its own global environment by default.
-If a host wants shared global state, it can explicitly install the same `EzEnvironment` into multiple runtimes before initialization.
+Each `EzRuntime` gets its own host/root environment and one environment per resolved module by default. Module environments chain to the host environment through `EzEnvironment::parent`.
+If a host wants shared global state, it can explicitly install the same host `EzEnvironment` into multiple runtimes before initialization.
 
 In the current API, prefer `EzRuntime` methods first.
 Use `rawInterpreter()` only when you need lower-level access that has not been promoted yet.
@@ -32,14 +33,23 @@ struct EzCompiledProgram {
     std::string moduleName;
     std::string source;
     std::vector<Token> tokens;
+    std::vector<EzLoadedModule> modules;
+    std::vector<EzModuleLink> moduleImports;
+    std::vector<EzModuleExport> moduleExports;
 };
 ```
 
 This is the result of `EzEngine::compile(...)`.
 
-- `moduleName`: the source name used in diagnostics
-- `source`: the full source text
-- `tokens`: the tokenized and block-validated program
+- `moduleName`: the source name of the root module, used as a diagnostics fallback
+- `source`: the root module source text
+- `tokens`: the tokenized and block-validated program, in include order, with every included module body emitted once
+- `modules`: every resolved module (root included), each with its name and source
+- `moduleImports`: resolved dependency edges, including whether each edge is a plain include or a selective import
+- `moduleExports`: explicit export lists for modules that declare them
+
+Each token carries a `module` field, so a single flattened token stream still points every
+token at the file it came from.
 
 In the current implementation, this is a lightweight compiled chunk for the interpreter path.
 
@@ -74,6 +84,14 @@ Notes:
 - Arrays and structs are now one runtime type internally: `EzTable`
 - Tables are shared through `std::shared_ptr`
 - Userdata is also shared through `std::shared_ptr`
+- A table value is a **reference**: `dup`, `let`, `set`, `@name`, `table-get` and a
+  word argument all copy the `shared_ptr`, so script and host see the same table.
+  Writing through one copy is visible through the others. `table-copy` makes a new
+  table whose entries are independent (its values are still shared); `table-merge`
+  likewise copies the entries, not the values.
+- A host holding an `EzTablePtr` from `getGlobal` or a call result keeps observing
+  later script writes to that table; take a `table-copy` (or copy the map yourself)
+  if you need a snapshot.
 
 ### `EzTable`
 
@@ -103,10 +121,39 @@ Declared in [Common.h](/Common.h).
 struct EzUserData {
     std::shared_ptr<void> handle;
     std::string typeName;
+    const std::type_info* type = nullptr;
 };
 ```
 
 Use userdata for opaque host-owned values like engine objects, handles, or file/socket wrappers.
+
+`type` is optional metadata recorded by `makeUserData<T>(...)`. Legacy userdata created with
+just `handle` and `typeName` keeps working; typed helpers use `type` for exact C++ type checks
+and fall back to `typeName` for legacy values.
+
+Typed helpers declared in [Common.h](/Common.h):
+
+```cpp
+template <typename T>
+EzUserDataPtr makeUserData(std::shared_ptr<T> handle, std::string typeName = {});
+
+template <typename T>
+StackValue makeUserDataValue(std::shared_ptr<T> handle, std::string typeName = {});
+
+template <typename T>
+bool isUserData(const StackValue& value, const std::string& expectedType = {});
+
+template <typename T>
+std::shared_ptr<T> getUserData(const StackValue& value, const std::string& expectedType = {});
+```
+
+- `makeUserData` records `typeid(T)` and uses `typeid(T).name()` as the default `typeName`.
+- `makeUserDataValue` is the same factory wrapped in a `StackValue` for call arguments or host returns.
+- `isUserData` checks the recorded C++ type; with an explicit `expectedType`, the host-visible name must also match.
+- `getUserData` throws a standard `runtime_error` when the value is not compatible.
+
+Legacy userdata without recorded C++ type information is accepted only when an explicit
+`expectedType` matches its `typeName`.
 
 ### `EzEnvironment`
 
@@ -124,16 +171,20 @@ struct EzEnvironment {
 
 Current behavior:
 
-- each `EzRuntime` owns one global environment by default
-- `var` and `const` create bindings in that environment
-- `@name` reads through the environment chain
-- `value ! name` updates an existing binding through the environment chain
-- `setGlobal(...)` from the host writes into the runtime's current environment
-- `parent` exists as groundwork for future environment chaining/module design
+- each runtime has a host/root environment and one distinct environment per module
+- each module environment's `parent` is the shared host environment
+- `var` and `const` create bindings in the executing module's environment, storing the value on the stack as the initial value (`0 var x` is `0 ! x`)
+- `@name` reads the current module's own bindings, its host parent, and visible imports
+- host bindings shadow imported bindings with the same name
+- `value ! name` updates an existing visible binding, respecting `const`
+- ambiguous imports are rejected instead of resolved by source order
+- `setGlobal(...)` creates host/root bindings and updates existing visible root-module bindings
+- `moduleEnvironment(...)` accesses one module's own binding container
+- words execute in their defining module's environment, not the caller's environment
 
 ## Errors
 
-Declared in [EzError.h](/EzError.h).
+Declared in [src/EzError.h](/src/EzError.h).
 
 ### `EzErrorPhase`
 
@@ -146,25 +197,41 @@ enum class EzErrorPhase {
 };
 ```
 
-### `EzSourceLocation`
-
-```cpp
-struct EzSourceLocation {
-    std::string module = "<unknown>";
-    size_t line = 0;
-    size_t column = 0;
-};
-```
-
 ### `EzError`
+
+The one host-facing error type. Everything a host needs to show a failure is a
+plain member, so reading an error never means chasing a nested struct:
 
 ```cpp
 struct EzError {
-    EzErrorPhase phase;
+    EzErrorPhase phase = EzErrorPhase::Runtime;
     std::string message;
-    EzSourceLocation location;
-    std::string snippet;
+    std::string module;     // always named: the module it happened in
+    size_t line = 0;        // 1-based; 0 when the failure has no position
+    size_t column = 0;
+    std::string snippet;    // the offending line with a caret under the column
+    std::vector<EzCallFrame> trace;  // words running, innermost first
+
+    [[nodiscard]] std::string position() const;  // "module:line:column"
+    [[nodiscard]] bool hasPosition() const;      // line != 0
 };
+```
+
+`module`, `line` and `column` are the module a failure happened in, not the
+program's root module: an error raised inside an included file names that
+file, and its snippet is cut from that file's source. `line` and `column` are
+both 0 only when the failure genuinely has no position — a runtime limit hit
+between instructions, a missing file, a word the host asked for that does not
+exist — and even then `module` is filled in.
+
+`position()` renders what a host would otherwise assemble by hand:
+
+```cpp
+auto result = runtime.pcallRun();
+if (!result.ok) {
+    std::cerr << result.error->message << " at " << result.error->position() << "\n";
+    std::cerr << result.error->snippet;
+}
 ```
 
 ### `EzException`
@@ -173,16 +240,168 @@ struct EzError {
 class EzException : public std::runtime_error {
 public:
     explicit EzException(EzError error);
-    [[nodiscard]] EzError error() const;
+    [[nodiscard]] const EzError& error() const;
 };
 ```
 
 Use `EzException` for throwing paths.
-Use `EzRuntime::pcallWord(...)` for protected host calls that return errors as data instead of throwing.
+Use `EzRuntime::pcallRun(...)` to run a whole program, and `pcallWord(...)` for a
+single word, when errors should come back as data instead of being thrown.
+
+### `EzRuntimeFailure`
+
+Declared in [src/EzError.h](/src/EzError.h).
+
+```cpp
+class EzRuntimeFailure : public std::runtime_error {
+public:
+    explicit EzRuntimeFailure(std::string message);
+    [[nodiscard]] const std::string& message() const;
+};
+```
+
+A runtime failure that has no source position yet. The stack, native-word
+dispatch, table helpers and value helpers sit below the interpreter's token
+cursor, so they cannot name a module or line; they throw this, and the
+interpreter converts it to a full `EzException` at the first boundary that
+does know where it is (`callWord`, `executeBlock`, `execute`).
+
+Hosts never see one: by the time a failure crosses the engine boundary it is
+an `EzException` (throwing paths) or an `EzError` (protected paths).
+
+### `toEzException(...)`
+
+```cpp
+EzException toEzException(const std::exception& error,
+                          const std::string& moduleName,
+                          EzErrorPhase phase = EzErrorPhase::Runtime);
+```
+
+Promotes a plain exception to a structured one, returning an existing
+`EzException` untouched. Used by the VM path and available to hosts that want
+the same wrapping in their own boundary code.
+
+### `EzCallFrame` and `EzError::trace`
+
+```cpp
+struct EzCallFrame {
+    std::string word;
+    std::string module;
+    size_t line = 0;
+    size_t column = 0;
+};
+```
+
+A runtime failure records the words that were running, innermost first, so a
+host can show the path that reached the failure instead of one line:
+
+```
+Trace        :
+  1. inner  (trace.ez:5:10)
+  2. middle (trace.ez:8:11)
+  3. outer  (trace.ez:10:6)
+```
+
+Each entry's `line`/`column` is the caller's position, i.e. where that word
+was called from. A host-initiated call (`pcallWord`) enters the trace with no
+line, because no script token invoked it. Compile phases leave `trace` empty.
+
+Every path fills it in. A host function that throws is converted inside the
+call, so the trace shows the script words that were running when the host
+failed. A host that throws its own `EzException` is passed through untouched,
+keeping its phase, position and snippet.
+
+A word's runtime error is reported at its call site: `module`, `line`,
+`column` and `snippet` point at the caller, and the failing token inside the
+body is the innermost trace frame. The innermost frame and the error's own
+position are therefore the same place. For a VM run, the position is the token
+that produced the failing instruction.
+
+### `EzRuntime::pcallRun()`
+
+```cpp
+EzCallResult pcallRun();
+EzCallResult pcallRun(EzHostIo hostIo);
+```
+
+Runs the program's top-level code and returns the result as data: the error
+never escapes as an exception, not even one that is not an `EzException`.
+The overload taking `EzHostIo` installs the host's sink first, which is the
+one call an embedding host usually needs:
+
+```cpp
+const EzCallResult result = engine.createRuntime(program).pcallRun(hostIo);
+
+if (!result.ok) {
+    show(result.error->phase, result.error->message,
+         result.error->position(), result.error->snippet, result.error->trace);
+}
+```
+
+`pcallInitialize()` does the same for the top-level code alone;
+`pcallRun()` is the "run this script" form and is what most hosts want.
+
+### Error contract
+
+Every failure the engine produces, in every phase, arrives as a structured
+error. Nothing in the engine calls `std::exit`/`abort`, prints an error, or
+throws a bare `std::runtime_error` across its boundary:
+
+| Phase | Raised by | Position |
+| --- | --- | --- |
+| `Load` | `resolveModuleGraph`, a failing `EzImportResolver` | root module |
+| `Tokenize` | `Tokenizer` | module, line, column, snippet |
+| `Parse` | `Interpreter::validateBlocks` | module, line, column of the offending keyword |
+| `Runtime` | the interpreter, the VM, host functions, runtime limits | module, line, column, snippet |
+
+The CLI renders these fields; see `ezcli::run`.
 
 ## Engine API
 
 Declared in [EzEngine.h](/EzEngine.h).
+
+### Libraries
+
+The build has two layers, and embedders link only the first:
+
+| Target | Contents | Notes |
+| --- | --- | --- |
+| `ezlang_core` | tokenizer, interpreter, VM, loader, `EzEngine`, `EzRuntime`, `EzHostIo`, `EzError` | no `argv`, no filesystem, no `std::cout`/`std::cin` |
+| `ezlang_cli` | `src/EzCli.cpp`, `std/StdIo.cpp`, `std/StdIoHost.cpp`, the platform stdin/stdout shim | for the `ezlang` executable only |
+
+`src/main.cpp` forwards to `ezcli::runMain` and is the only file that has to know
+about the CLI. Anything an embedder needs to override — source text, imports,
+capabilities, output, input — is a parameter of the engine API below.
+
+### The CLI's error format
+
+`ezlang_cli` renders errors for a terminal, and that text is what editor
+integrations parse to place diagnostics:
+
+```cpp
+void ezcli::printEzError(const EzError& error, std::ostream& out);
+```
+
+```
+[ERROR]: runtime error encountered!
+Message      : [ERROR]: array-get expects table under index
+Module       : /src/main.ez
+Line         : 5
+Column       : 8
+      inner
+           ^
+Trace        :
+  1. inner  (/src/main.ez:5:8)
+  2. outer  (/src/main.ez:7:6)
+```
+
+`Line` and `Column` are omitted when the error has no position (a load error
+that could not open the file), so a parser must treat a missing field as "no
+position" rather than as line 0. `tests/cli_format_tests.cpp` pins this shape;
+changing it means changing the parsers that read it.
+
+An embedder that wants errors as data should use `EzError` directly — this
+format is for text output only.
 
 ### `EzEngineConfig`
 
@@ -191,16 +410,30 @@ using EzNativeRegistrar = std::function<void(Interpreter&)>;
 
 struct EzEngineConfig {
     std::vector<EzNativeRegistrar> nativeRegistrars;
+    EzImportResolver importResolver;
+    EzHostIo hostIo;
 };
 ```
 
 `nativeRegistrars` are applied to each runtime created by the engine.
 
+`importResolver` supplies every module a program imports, at compile time. The
+engine never opens a file, fetches a URL or interprets a path itself, so this is
+where a host decides what a script can reach: disk, a bundle, memory, a
+sandbox, a network. It is empty by default, and a program with imports then
+fails with a `Load` error naming the import. See [Loader API](#loader-api) for
+the signature and the include-once rules.
+
+`hostIo` is the text I/O sink handed to every runtime this engine creates. It
+is empty by default, which makes the engine silent: PRINT pops its value and
+writes nothing, and no `sys-*` words are registered unless the host adds them.
+
 Typical use:
 
 ```cpp
 EzEngine engine(EzEngineConfig{
-    .nativeRegistrars = { registerStdIo }
+    .nativeRegistrars = { registerStdIo },
+    .hostIo = stdio_host::makeHostIo()
 });
 ```
 
@@ -217,11 +450,17 @@ public:
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program) const;
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
                                           const EzRuntimeLimits& limits) const;
+    [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
+                                          const EzRuntimeLimits& limits,
+                                          EzHostIo hostIo) const;
 
     void runInterpreted(const EzCompiledProgram& program,
                         const EzInterpreterSetup& extraSetup = {}) const;
+    void runInterpreted(const EzCompiledProgram& program, EzHostIo hostIo,
+                        const EzInterpreterSetup& extraSetup = {}) const;
 
     void runVm(const EzCompiledProgram& program) const;
+    void runVm(const EzCompiledProgram& program, EzHostIo hostIo) const;
 };
 ```
 
@@ -231,14 +470,17 @@ Compiles a source string into an `EzCompiledProgram`.
 
 Behavior:
 
-- tokenizes the source
+- resolves the module graph, including host-provided imports
+- tokenizes each module and preserves token module names for diagnostics
 - validates block structure
-- preserves `moduleName` for diagnostics
+- returns a reusable program that can initialize multiple independent runtimes
+
+The `EzLoadedModule` overload compiles a root module with explicit source and module name.
 
 Throws:
 
-- `EzException` for tokenize failures
-- `EzException` wrapping parse/block-validation failures
+- `EzException` with `Load`, `Tokenize`, or `Parse` phase as appropriate
+- load errors for missing/failing resolvers, empty module names, and recursive includes
 
 #### `createRuntime(...)`
 
@@ -263,6 +505,36 @@ Compiles the token stream to bytecode and runs the VM.
 
 This is currently a one-shot execution path, not the main embedding API.
 
+### `EzHostIo`
+
+Declared in [EzHostIo.h](/EzHostIo.h).
+
+```cpp
+struct EzHostIo {
+    std::function<void(const std::string&)> write;
+    std::function<std::optional<std::string>()> readLine;
+    std::function<bool()> isInteractive;
+
+    [[nodiscard]] bool hasWrite() const;
+    [[nodiscard]] bool hasReadLine() const;
+    void tryWrite(const std::string& text) const;
+    [[nodiscard]] std::optional<std::string> tryReadLine() const;
+    [[nodiscard]] bool interactive() const;
+};
+```
+
+Every callback is optional. `write` receives text with no newline appended
+(PRINT writes the value, then `"\n"` as a second call). `readLine` returns one
+line without its terminator, or `std::nullopt` at end of input. `isInteractive`
+lets a console host tell the runtime whether input is a person; the CLI uses it
+to decide about the `sys-read-*` words.
+
+The default-constructed `EzHostIo` is silent and reports no input, so an
+embedded runtime produces no output unless its host installs a sink.
+
+`stdio_host::makeHostIo(interactive)` in `std/StdIoHost.h` (shipped in
+`ezlang_cli`) returns the stdio-backed sink the `ezlang` executable uses.
+
 ## Runtime API
 
 Declared in [EzRuntime.h](/EzRuntime.h).
@@ -274,6 +546,10 @@ struct EzRuntimeLimits {
     size_t instructionBudget = std::numeric_limits<size_t>::max();
     size_t maxCallDepth = 256;
     std::function<bool()> cancelRequested;
+    size_t maxStackDepth = 1024;
+    size_t maxTableEntries = 10000;
+    size_t maxStringBytes = 1024 * 1024;
+    size_t maxAllocationBudget = 100000;
 };
 ```
 
@@ -282,6 +558,14 @@ Fields:
 - `instructionBudget`: maximum executed tokens/instructions per initialize/call cycle
 - `maxCallDepth`: maximum nested user-word depth
 - `cancelRequested`: optional host callback; return `true` to cancel execution
+- `maxStackDepth`: maximum number of values on the interpreter stack
+- `maxTableEntries`: maximum entries in any single array or table
+- `maxStringBytes`: maximum length of any single string value
+- `maxAllocationBudget`: aggregate runtime-created units per initialize/call cycle; table entries and concatenated string bytes each cost units
+
+Limits are applied before every `initialize()`, `callWord()`, and `pcallWord()`.
+The allocation budget resets for each call cycle, while container and string limits apply to individual values.
+When a limit is exceeded, the protected call returns a runtime `EzError` instead of growing without bound.
 
 ### `EzCallResult`
 
@@ -319,6 +603,23 @@ public:
                             std::function<ControlSignal(Interpreter&)> fn);
     void registerHostFunction(const std::string& name, int arity, EzHostFunction fn);
     void pushUserData(std::shared_ptr<void> handle, std::string typeName);
+
+    template <typename T>
+    void pushUserData(std::shared_ptr<T> handle, std::string typeName = {});
+    template <typename T>
+    bool isUserData(const StackValue& value, const std::string& expectedType = {}) const;
+    template <typename T>
+    std::shared_ptr<T> getUserData(const StackValue& value,
+                                   const std::string& expectedType = {}) const;
+    template <typename T>
+    void setGlobalUserData(const std::string& name,
+                           std::shared_ptr<T> handle,
+                           std::string typeName = {},
+                           bool isConst = false);
+    template <typename T>
+    std::shared_ptr<T> getGlobalUserData(const std::string& name,
+                                         const std::string& expectedType = {}) const;
+
     void setRuntimeLimits(EzRuntimeLimits limits);
 
     [[nodiscard]] bool hasWord(const std::string& name) const;
@@ -326,6 +627,14 @@ public:
     [[nodiscard]] StackValue getGlobal(const std::string& name) const;
     void setGlobal(const std::string& name, const StackValue& value, bool isConst = false);
     [[nodiscard]] EzEnvironmentPtr globalEnvironment() const;
+    [[nodiscard]] EzEnvironmentPtr moduleEnvironment(const std::string& moduleName) const;
+    [[nodiscard]] std::vector<std::string> moduleNames() const;
+    [[nodiscard]] std::string rootModuleName() const;
+    [[nodiscard]] bool hasWordInModule(const std::string& moduleName, const std::string& name) const;
+    std::vector<StackValue> callWordInModule(const std::string& moduleName, const std::string& name,
+                                             const std::vector<StackValue>& args = {});
+    EzCallResult pcallWordInModule(const std::string& moduleName, const std::string& name,
+                                   const std::vector<StackValue>& args = {});
     void setGlobalEnvironment(EzEnvironmentPtr env);
 
     Interpreter& rawInterpreter();
@@ -369,10 +678,13 @@ Calls a word by name and returns the values the word leaves on the stack above t
 Behavior:
 
 - auto-initializes the runtime if needed
+- resolves the word from the root module's visible words
 - pushes provided args onto the stack
 - executes the word
 - returns outputs as `std::vector<StackValue>`
 - restores stack balance on failure
+
+Use `callWordInModule(...)` when the host needs an exact module-qualified target.
 
 Throws:
 
@@ -391,6 +703,14 @@ Behavior:
 
 This is the Lua-like embedding path to prefer in hosts.
 
+What the host can rely on:
+
+- `ok == true` means the call finished and `values` holds exactly what the word left on the stack, in order
+- `ok == false` means `values` is empty and `error` carries `phase == EzErrorPhase::Runtime`, a message, and the module/line/column plus snippet of the failing token
+- an unknown word, an unknown module, a wrong argument count, a host function that throws, and every limit breach all come back this way instead of as an exception
+- state is restored after a failure: the call's leftover stack values and collection marks are dropped, and the call depth is unwound, so the next `pcallWord` starts clean
+- each call gets a fresh instruction and allocation budget, so a script that was stopped by a limit does not poison the runtime
+
 #### `registerNativeWord(...)`
 
 Registers a low-level native callback directly on the runtime.
@@ -407,7 +727,49 @@ This is the preferred host-function registration path for most embeddings.
 
 Pushes userdata directly onto the underlying interpreter stack.
 
-This is a low-level helper and is mainly useful for stack-oriented host integrations.
+The raw `std::shared_ptr<void>` overload remains the low-level path for stack-oriented host
+integrations. The templated overload wraps `std::shared_ptr<T>` with `makeUserData<T>(...)`,
+so typed extraction works without manual `EzUserData` construction.
+
+```cpp
+runtime.pushUserData(player, "Player");
+```
+
+#### `isUserData<T>(...)` and `getUserData<T>(...)`
+
+Runtime wrappers around the typed helpers in `Common.h`. Prefer these over reaching into
+`rawInterpreter()` when reading userdata from call arguments, globals, or returned values.
+
+Every check happens before the cast: wrong C++ types, wrong names, null handles, and non-userdata
+values throw or return `false` as appropriate.
+
+#### `setGlobalUserData<T>(...)` and `getGlobalUserData<T>(...)`
+
+Convenience wrappers for typed userdata globals. They write and read `StackValue` globals through
+the existing environment rules, so const and parent-environment behavior is unchanged.
+
+```cpp
+runtime.setGlobalUserData("player", player, "Player");
+auto samePlayer = runtime.getGlobalUserData<Player>("player", "Player");
+```
+
+#### `setHostIo(...)` and `hostIo()`
+
+Installs or reads the runtime's text I/O sink.
+
+```cpp
+void setHostIo(EzHostIo hostIo);
+[[nodiscard]] const EzHostIo& hostIo() const;
+```
+
+Call it before `initialize()` so top-level PRINT output reaches the host. The
+sink is copied into the interpreter, so a later change on the `EzHostIo` object
+you passed is not seen; call `setHostIo` again instead.
+
+```cpp
+EzRuntime runtime = engine.createRuntime(program);
+runtime.setHostIo(EzHostIo{.write = [](const std::string& text) { log.append(text); }});
+```
 
 #### `setRuntimeLimits(...)`
 
@@ -418,22 +780,25 @@ This lets the host tighten or relax limits for future `initialize()`, `pcallInit
 
 #### `hasWord(...)`
 
-Returns whether the runtime knows about a word.
+Returns whether the root module can resolve a word.
 
 Current behavior:
 
 - returns `false` before initialization
-- returns word presence after initialization
+- returns root-visible word presence after initialization
+- host calls always use the root module, not whatever module happened to execute last
 
 #### `hasGlobal(...)`
 
-Checks whether a global exists.
+Checks whether the root module can see a global.
+
+Lookup follows the same path as script `@name` reads from the root module: host bindings, the root module's own bindings, then visible imports. Script-declared module globals can be inspected directly through `moduleEnvironment(...)`.
 
 #### `getGlobal(...)`
 
-Reads a global value.
+Reads a host or root-visible module global value.
 
-Throws if the global does not exist.
+Throws if the global does not exist or if two imports expose the same name ambiguously.
 
 #### `setGlobal(...)`
 
@@ -441,22 +806,23 @@ Creates or updates a global.
 
 Behavior:
 
-- creates the global if it does not exist
-- updates the global if it already exists
+- uses the same root-visible lookup path as `getGlobal(...)`
+- creates the global in the host environment if no visible binding exists
+- updates the owning module environment when the name is already visible there
 - throws if the existing global is const
 - `isConst` only affects first creation
 
-Globals live inside the runtime's current `EzEnvironment`.
+Module-private bindings require `moduleEnvironment(...)`.
 
 #### `globalEnvironment()`
 
-Returns the runtime's current global environment object.
+Returns the runtime's host/root environment object, not a module-private environment.
 
 This is mainly useful when a host wants to inspect or intentionally share one environment across runtimes.
 
 #### `setGlobalEnvironment(...)`
 
-Replaces the runtime's global environment.
+Replaces the runtime's host/root environment and reparents all module environments to it.
 
 Behavior:
 
@@ -464,6 +830,24 @@ Behavior:
 - throws if the runtime has already been initialized
 - allows intentional global sharing across runtimes when the same `EzEnvironmentPtr` is reused
 - initializes `env->table` if needed
+
+#### `moduleEnvironment(...)`
+
+Returns the named module's own environment, or `nullptr` if that module was not resolved. Its `parent` is the shared host environment. This is useful for inspecting private module state without making it visible to script imports.
+
+#### `moduleNames()` and `rootModuleName()`
+
+`moduleNames()` returns every resolved module name known to the runtime.
+
+`rootModuleName()` returns the module that `callWord(...)`, `hasWord(...)`, `getGlobal(...)`, and `hasGlobal(...)` use as their default lookup context. The root module is an explicit runtime context; it is never inferred from the last token that happened to execute.
+
+#### `hasWordInModule(...)`
+
+Checks a word in one exact module. Native words are host-global, so they report as present in every module. Like `hasWord(...)`, returns `false` before initialization.
+
+#### `callWordInModule(...)` / `pcallWordInModule(...)`
+
+Calls a word by exact defining module and name. This disambiguates same-named words in different modules and exposes private module words to the trusted host; it does not change what script-side imports can see. The protected form returns an `EzCallResult`.
 
 #### `rawInterpreter()`
 
@@ -528,14 +912,18 @@ This is the easiest host-function API to start with.
 ```cpp
 void setRuntimeLimits(size_t instructionBudget,
                       size_t maxCallDepth,
-                      std::function<bool()> cancelRequested = {});
+                      std::function<bool()> cancelRequested = {},
+                      size_t maxStackDepth = std::numeric_limits<size_t>::max(),
+                      size_t maxTableEntries = std::numeric_limits<size_t>::max(),
+                      size_t maxStringBytes = std::numeric_limits<size_t>::max(),
+                      size_t maxAllocationBudget = std::numeric_limits<size_t>::max());
 
 void resetRuntimeCounters();
 ```
 
 `setRuntimeLimits(...)` updates the live interpreter limits.
 
-`resetRuntimeCounters()` resets per-execution counters such as instruction count and call depth.
+`resetRuntimeCounters()` resets per-execution counters such as instruction count, call depth, and the allocation budget.
 
 `EzRuntime` already applies and resets these for normal `initialize()`, `callWord()`, and `pcallWord()` usage.
 
@@ -562,22 +950,65 @@ Most hosts should prefer using the `EzRuntime` wrappers unless they need lower-l
 void pushUserData(std::shared_ptr<void> handle, std::string typeName);
 
 template <typename T>
+void pushUserData(std::shared_ptr<T> handle, std::string typeName = {});
+
+template <typename T>
+bool isUserData(const StackValue& value, const std::string& expectedType = {}) const;
+
+template <typename T>
 std::shared_ptr<T> getUserData(const StackValue& value,
-                               const std::string& expectedType) const;
+                               const std::string& expectedType = {}) const;
 ```
 
 #### `pushUserData(...)`
 
-Pushes userdata directly onto the stack.
+Pushes userdata directly onto the stack. The typed overload records the C++ type through
+`makeUserData<T>(...)`.
+
+#### `isUserData<T>(...)`
+
+Returns whether a `StackValue` holds compatible, non-null userdata without throwing.
 
 #### `getUserData<T>(...)`
 
-Type-checks userdata by `typeName` and returns a cast `std::shared_ptr<T>`.
+Type-checks userdata and returns a cast `std::shared_ptr<T>`.
+
+- With no `expectedType`, the recorded C++ type must be `T`.
+- With an `expectedType`, the host-visible `typeName` must match and the recorded C++ type,
+  when present, must also be `T`.
+- Legacy userdata without recorded C++ type information is checked by `typeName` only.
 
 Throws if:
 
 - the value is not userdata
-- the type name does not match
+- the handle is null
+- the recorded C++ type or type name does not match
+
+### Collection Words
+
+`Interpreter` registers these table words in `registerCollectionWords()`; they are
+available to every runtime without host setup.
+
+| Word | Stack effect | Notes |
+| --- | --- | --- |
+| `array-push` | `( table value -- table )` | appends at the next integer key |
+| `array-pop` | `( table -- value )` | errors on an empty array |
+| `array-del` | `( table index -- table )` | idempotent |
+| `table-len` | `( table -- int )` | counts all entries |
+| `table-has` | `( table key -- bool )` | key may be `int` or `string` |
+| `table-keys` | `( table -- array )` | ints ascending, then strings |
+| `table-values` | `( table -- array )` | values in `table-keys` order |
+| `table-get` | `( table key -- value )` | missing key yields `nil` |
+| `table-set` | `( table key value -- table )` | adds or replaces; either key type |
+| `table-del` | `( table key -- table )` | idempotent |
+| `table-copy` | `( table -- table )` | shallow: new entries, shared values |
+| `table-merge` | `( table other -- table )` | `other` wins on a shared key |
+
+They are ordinary native words, so they run inside the host's runtime limits:
+`table-set`, `table-merge`, `table-copy` and `table-values` charge the allocation
+budget for the entries they add, and `table-set`, `table-copy`, `table-values` and
+`table-merge` are bounded by `maxTableEntries`. Replacing an existing key allocates
+nothing.
 
 ## Loader API
 
@@ -593,23 +1024,219 @@ using EzImportResolver =
     std::function<EzLoadedModule(const std::string& fromModule,
                                  const std::string& importPath)>;
 
+struct EzModuleImport {
+    size_t line = 0;
+    size_t moduleIndex = 0;
+    std::string importPath;
+    bool importAll = false;
+    std::vector<std::string> importedNames;
+};
+
+struct EzModuleLink {
+    std::string fromModule;
+    std::string importPath;
+    std::string toModule;
+    bool importAll = false;
+    std::vector<std::string> importedNames;
+};
+
+struct EzModuleNode {
+    std::string moduleName;
+    std::string source;
+    std::vector<EzModuleImport> imports;
+    size_t exportLine = 0;
+    std::vector<std::string> exports;
+};
+
+struct EzModuleGraph {
+    std::vector<EzModuleNode> modules;
+    size_t rootIndex = 0;
+};
+
+EzModuleGraph resolveModuleGraph(const EzLoadedModule& root, const EzImportResolver& resolver);
+
 std::string expandIncludes(const EzLoadedModule& root, const EzImportResolver& resolver);
-
-EzLoadedModule loadModuleFromFilesystem(const std::filesystem::path& path);
-
-EzLoadedModule resolveModuleFromFilesystem(const std::string& fromModule,
-                                           const std::string& importPath);
 ```
 
-Use this layer when the host wants to control how `# "..."` includes are resolved.
+Nothing in this layer touches the filesystem: it works on source text the
+resolver returns.
+
+**The host supplies every module, the root included.** The engine has no file
+access of its own: `EzEngine::compile(source, name)` takes source text the host
+already has, and every `#"path"` or `import { ... } from "path"` inside it goes
+to the `importResolver` on `EzEngineConfig`. There is no default resolver, so a
+program with imports compiled by an engine without one fails with a `Load`
+error naming the import — nothing is ever read from the current directory
+behind the host's back.
+
+```cpp
+EzEngineConfig config;
+
+// Serve modules from whatever the host has: a bundle, memory, a sandbox.
+config.importResolver = [&files](const std::string& fromModule,
+                                 const std::string& importPath) -> EzLoadedModule {
+    if (!files.allows(fromModule, importPath)) {
+        throw std::runtime_error("module '" + importPath + "' is not available here");
+    }
+    return EzLoadedModule{.moduleName = importPath, .source = files.read(importPath)};
+};
+
+EzEngine engine(config);
+EzRuntime runtime = engine.createRuntime(engine.compile(source, "script.ez"));
+```
+
+The bundled command-line front end is itself such a host, and it owns every
+filesystem decision: `ezcli::resolveImportPath` turns an import path into an
+absolute path against the importing file's directory, and `loadSourceFile`
+reads it. Both live in `EzCli.cpp`, which is the only place in the project that
+decides what a path means — `ezlang_core` does not include `<filesystem>` at
+all, so an embedder that serves modules from memory, a bundle or a sandbox
+links no filesystem code it does not use.
+
+Rules:
+
+- `moduleName` is the deduplication key. A module whose name was already visited is not
+  loaded or executed again, so diamond includes and duplicate includes run their top-level
+  code once
+- a module that is re-entered while it is still loading is a load error (recursive include)
+- a directive compiled with no resolver configured is a load error
+- a resolver that throws surfaces as a load error at compile time
+- `resolveModuleGraph` returns the whole graph, so hosts can inspect the module set;
+  `EzEngine::compile(...)` uses it to build `EzCompiledProgram`
+
+Visibility rules:
+
+- every module has a separate `EzEnvironment` chained to the shared host/root environment
+- lookup starts with local frame bindings, then the current module's own bindings, then the host environment, then visible imports
+
+Host-initiated calls (`pcallWord`, `callWord`, and their module forms):
+
+- callable before and after `initialize()`
+- arguments are pushed left to right and every value left on the stack comes
+  back, in order: a surplus argument returns ahead of the word's own result
+- tables cross by reference in both directions
+- a failure reports the word's module with `line`/`column` 0 and no snippet,
+  never the last token the program ran; the trace names the word entered
+- a failed call leaves the value stack and the frame stack where they were
+
+Call frames:
+
+- every word call runs in a frame of its own; `let`/`set` bind into the frame
+  of the call that ran them, so a word called twice gets two different `x`, a
+  callee cannot read its caller's locals, and nothing survives the call
+- the frame stack is pushed when a call is entered and popped however it
+  leaves, including through an error, so a failed call cannot leave it deeper
+- the top level is frame 0 and belongs to no word; `Interpreter::frameDepth()`
+  counts it, so a call leaves the depth exactly where it found it
+- each frame records its word and its call site (`module`, `line`, `column`);
+  `Interpreter::callFrames()` hands the stack to a host for a debugger, a test
+  or a stack view, as a copy
+
+`let` and `set`:
+
+- `let name` takes the value on top of the stack and binds it into the frame of
+  the call that runs it. It never writes a global, never reaches another call's
+  frame, and never rebinds a name that frame already holds — a second `let` of
+  the same name is a runtime error that names `set`
+- `set name` changes an existing local the current frame can see, block frames
+  included, and fails with "local not defined" when there is none. It never
+  falls back to a global: that is spelled `value ! name`
+- both need a value on the stack and say so when there is none
+
+### Two execution paths
+
+`EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm` is a
+second backend that is **not** at parity: it compiles the same tokens to a small
+opcode set and refuses anything outside it, so most programs fail on it with
+`compileToBytecode: unsupported token <TOKEN>`. Choose the interpreter for
+anything a host depends on.
+
+What the VM does run today: literals, arithmetic, `print`, the variable forms —
+`let`, `set`, `var`, `@name`, `value ! name` — word definitions and calls,
+`if`/`else`/`endif`, `while`/`do`/`end`, `break`, `continue`, `return`, the six
+comparisons, the stack shufflers, table literals and accessors, block frames,
+and the host's native words, with the interpreter's rules for all of them (a frame per call, `let` refusing a
+rebind, `set` reaching only a local it can see, globals only through their
+explicit syntax, arity checked at the call site, a call-depth limit).
+
+Three divergences are known and recorded in `tests/parity_tests.cpp` rather than
+hidden: a word defined inside a call is lexical in the interpreter but
+module-wide on the VM; the VM decides at compile time whether a bare name is a
+call or a local read, so a local and a word cannot share a name there; and a
+block has a frame of its own in the interpreter but not on the VM, so a `let` in
+a loop body starts fresh each iteration only in the interpreter.
+
+`tests/parity_tests.cpp` runs every script in `tests/` on both and compares the
+output or the failure, and it fails when the two disagree in a way not recorded
+in its gap list. Read that test for the current number rather than assuming.
+
+Word scope:
+
+- a `word` at the top level belongs to its module and is visible everywhere in
+  that module and to everything it imports into
+- a `word` inside a call belongs to **that call**. It is visible to the body of
+  the call and to the other words that call defines, it shadows a module word of
+  the same name while the call runs, and it is gone when the call returns —
+  including when the call fails
+- a nested definition is not hoisted: a word defined later in the same body is
+  not callable earlier in that body
+- words are looked up local-call scopes innermost first, then the module's own
+  words, then visible imports, with the ambiguity rule above
+- a word is *not* lexical over variables: a nested definition does not capture
+  the call's `let` bindings. Calling it later reads the caller's own frame,
+  which is why a captured name is "unknown" rather than stale
+- top-level definitions are collected before the program runs, so a word may
+  call one defined further down the file; redefining a top-level word replaces
+  it and warns on stderr, naming both definitions
+
+Variable lookup precedence, highest first:
+
+1. the current call's own locals, innermost block frame outward
+2. the word being called — a bare name that is not a local resolves as a word
+3. a visible module global (declared with `var`), then host bindings, then
+   imported names, by the module visibility rules above
+
+A global is never read by bare name: `@name` reads it and `value ! name` writes
+it. So a local and a global of the same name never fight — the local wins inside
+the call that declared it, and `@name` still reaches the global.
+
+Block scope:
+
+- an `if`/`else` branch and a `while` body each run in a frame of their own
+  (`FrameKind::Block`), entered where the block is written and left on every
+  way out: `break`, `continue`, `return` and an error
+- a `let` inside a block is gone after the `endif`, and a loop body starts
+  every iteration with the bindings it started the first one with
+- a block frame chains to the frame it runs inside, so a body still sees the
+  enclosing call's locals and `set` inside a loop reaches the word's own
+  binding
+- a word frame does not chain: a callee still cannot see any local of its
+  caller, block frames included
+- plain `#"path"` includes preserve everything-visible behavior, including transitive dependencies
+- `export { name, ... }` restricts script-visible words and globals to the listed names
+- `import { name, ... } from "path"` exposes only the selected exported names and does not re-export transitive dependencies
+- a module's own definitions take precedence over imports; a word always executes in its defining module
+- multiple import directives for the same module are additive: any plain include makes all exported names visible
+- if two different imported modules expose the same name, lookup fails with an ambiguity error instead of silently choosing one
+- native words remain host-global and available to every module
+- directives occupy one line
 
 Current CLI behavior:
 
 - loads the root module from disk
-- resolves includes from disk
-- expands them into one source string before compilation
+- resolves includes from disk, relative to the including file
+- compiles the module graph directly, keeping module names on tokens for diagnostics
 
-Embedded hosts can replace that with in-memory or application-specific resolution.
+Embedded hosts can replace that with in-memory or application-specific resolution:
+
+```cpp
+EzEngine engine(EzEngineConfig{
+    .nativeRegistrars = {},
+    .importResolver = [](const std::string&, const std::string& importPath) {
+        return EzLoadedModule{.moduleName = importPath, .source = files.at(importPath)};
+    }
+});
+```
 
 ## Example
 
@@ -665,7 +1292,7 @@ These APIs are usable now, but still evolving.
 
 Areas likely to expand next:
 
-- clearer module-environment API
-- environment chaining and module environments on top of `EzEnvironment`
-- better userdata convenience wrappers
+- qualified module access and richer module tooling
+- per-module execution budgets (limits are currently per runtime, not per module)
+- VM parity for module environments and explicit imports/exports
 - stronger VM parity for the embedding path

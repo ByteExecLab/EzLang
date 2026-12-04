@@ -1,0 +1,59 @@
+; Table helpers: table-get, table-set, table-values, table-copy, table-merge.
+; A table literal is turned into a table at its closing `]`/`}`, so `[ ]` is an
+; empty table and `[ 0 ] 1 array-del` is another way to build one.
+[ 10 20 30 ]
+dup array-len print          ; 3
+dup 1 table-get print        ; 20 (array index)
+dup 9 table-get print        ; nil (missing key)
+drop
+
+{ "name" "EzLang" }
+dup "name" table-get print   ; EzLang
+drop
+
+[ ]
+dup table-len print          ; 0 (empty literal)
+5 array-push                 ; 0 -> 5
+7 array-push                 ; 1 -> 7
+dup 0 table-get print        ; 5
+dup 1 table-get print        ; 7
+drop
+
+{ "a" 1 }
+dup "b" 2 table-set
+dup "b" table-get print      ; 2
+dup table-len print          ; 2
+dup "b" 99 table-set
+dup "b" table-get print      ; 99
+drop
+
+{ "x" 1 "y" 2 }
+dup table-values             ; values in key order
+dup array-len print          ; 2
+dup 0 table-get print        ; 1
+dup 1 table-get print        ; 2
+drop
+drop
+
+[ 1 2 3 ]
+dup table-copy
+dup 1 99 table-set
+dup 1 table-get print        ; 99 in the copy
+drop
+1 table-get print            ; 2 in the original
+drop
+
+[ 1 2 ]
+{ "a" 1 }
+table-merge
+dup table-len print          ; 3
+dup "a" table-get print      ; 1
+dup 2 table-get print        ; 2
+drop
+
+{ "k" 1 }
+{ "k" 5 "j" 6 }
+table-merge
+dup table-len print          ; 2
+dup "k" table-get print      ; 5 (right side wins)
+drop

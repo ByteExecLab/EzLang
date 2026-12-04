@@ -1,0 +1,10 @@
+; Diamond include: left.ez and right.ez both include common.ez.
+; common.ez must run once, so include-count is 1 and common-value stays 41.
+
+#"include/left.ez"
+#"include/right.ez"
+
+@include-count print
+common-value print
+left-value print
+right-value print
