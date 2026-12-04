@@ -5,8 +5,34 @@
 #include "vm.h"
 #include "Interpreter.h"
 
+#include <algorithm>
 #include <iostream>
 #include <variant>
+
+namespace {
+    /** The table inside a value, or a failure saying what was expected. */
+    const EzTable& expectTableFor(const StackValue& value, const char* message) {
+        if (!std::holds_alternative<EzTablePtr>(value)) {
+            throw std::runtime_error(message);
+        }
+        const auto& table = std::get<EzTablePtr>(value);
+        if (!table) {
+            throw std::runtime_error(message);
+        }
+        return *table;
+    }
+
+    EzTable& expectTableFor(StackValue& value, const char* message) {
+        if (!std::holds_alternative<EzTablePtr>(value)) {
+            throw std::runtime_error(message);
+        }
+        const auto& table = std::get<EzTablePtr>(value);
+        if (!table) {
+            throw std::runtime_error(message);
+        }
+        return *table;
+    }
+}
 
 bool VM::isTruly(const StackValue& value) {
     if (std::holds_alternative<std::monostate>(value)) {
@@ -174,6 +200,178 @@ void VM::run() {
                 catch (const std::exception& e) {
                     throw fail(e.what());
                 }
+                advanceIP();
+                break;
+            }
+            // ------------------- Table literals ------------------
+            //
+            // A literal is a mark and a collection: `[` records how tall the
+            // stack is, `]` takes everything above that mark into a new table.
+            // A value already on the stack below the mark is left alone, which
+            // is what `99 [ ] table-len print` relies on.
+            case OpCode::ARRAY_START:
+                m_arrayMarks.push_back(m_stack.size());
+                advanceIP();
+                break;
+
+            case OpCode::ARRAY_END: {
+                if (m_arrayMarks.empty()) {
+                    throw fail("[ERROR]: Unmatched ']' with no '['");
+                }
+                const std::size_t start = m_arrayMarks.back();
+                m_arrayMarks.pop_back();
+                if (m_stack.size() < start) {
+                    throw fail("[ERROR]: Internal: stack smaller than array start mark");
+                }
+
+                const std::size_t count = m_stack.size() - start;
+                std::vector<StackValue> elements;
+                elements.reserve(count);
+                for (std::size_t i = 0; i < count; ++i) {
+                    elements.push_back(m_stack.pop());
+                }
+                // Popping reverses the literal, so put it back in written order.
+                std::reverse(elements.begin(), elements.end());
+
+                m_stack.push(std::make_shared<EzTable>(std::move(elements)));
+                advanceIP();
+                break;
+            }
+
+            case OpCode::STRUCT_START:
+                m_structMarks.push_back(m_stack.size());
+                advanceIP();
+                break;
+
+            case OpCode::STRUCT_END: {
+                if (m_structMarks.empty()) {
+                    throw fail("[ERROR]: Unmatched '}' with no '{'");
+                }
+                const std::size_t start = m_structMarks.back();
+                m_structMarks.pop_back();
+                if (m_stack.size() < start) {
+                    throw fail("[ERROR]: Internal: stack smaller than struct start mark");
+                }
+
+                const std::size_t count = m_stack.size() - start;
+                if (count % 2 != 0) {
+                    throw fail("[ERROR]: Struct literal expects key/value pairs (even number of stack items)");
+                }
+
+                EzTable object;
+                for (std::size_t i = 0; i < count / 2; ++i) {
+                    StackValue value = m_stack.pop();
+                    StackValue key = m_stack.pop();
+                    if (!std::holds_alternative<std::string>(key)) {
+                        throw fail("[ERROR]: Struct keys must be strings");
+                    }
+                    object.entries.emplace(EzTableKey{std::get<std::string>(std::move(key))},
+                                           std::make_shared<StackValue>(std::move(value)));
+                }
+
+                m_stack.push(std::make_shared<EzTable>(std::move(object)));
+                advanceIP();
+                break;
+            }
+            // ------------------ Table accessors ------------------
+            //
+            // The interpreter's own rules, message for message: an accessor
+            // that disagrees with it is worse than one that does not exist,
+            // because the two engines would diverge silently.
+            case OpCode::ARRAY_LEN: {
+                if (m_stack.empty()) {
+                    throw fail("[ERROR]: array-len: stack underflow");
+                }
+                const StackValue value = m_stack.pop();
+                const EzTable& array = expectTableFor(value, "[ERROR]: array-len: expected table on stack");
+                m_stack.push(static_cast<int>(array.arrayEntryCount()));
+                advanceIP();
+                break;
+            }
+
+            case OpCode::ARRAY_GET: {
+                if (m_stack.size() < 2) {
+                    throw fail("[ERROR]: array-get requires array and index");
+                }
+                const StackValue indexValue = m_stack.pop();
+                const StackValue arrayValue = m_stack.pop();
+
+                if (!std::holds_alternative<int>(indexValue)) {
+                    throw fail("[ERROR]: Expected int value on stack");
+                }
+                const int index = std::get<int>(indexValue);
+
+                const EzTable& array = expectTableFor(arrayValue, "[ERROR]: array-get expects table under index");
+                const auto it = array.entries.find(EzTableKey{index});
+                if (index < 0 || it == array.entries.end()) {
+                    throw fail("[ERROR]: array-get index out of range");
+                }
+                m_stack.push(*it->second);
+                advanceIP();
+                break;
+            }
+
+            case OpCode::ARRAY_SET: {
+                if (m_stack.size() < 3) {
+                    throw fail("[ERROR]: array-set requires array, index, value");
+                }
+                const StackValue value = m_stack.pop();
+                const StackValue indexValue = m_stack.pop();
+                StackValue arrayValue = m_stack.pop();
+
+                if (!std::holds_alternative<int>(indexValue)) {
+                    throw fail("[ERROR]: Expected int value on stack");
+                }
+                const int index = std::get<int>(indexValue);
+
+                EzTable& array = expectTableFor(arrayValue, "[ERROR]: array-set expects table under index/value");
+                array.entries[EzTableKey{index}] = std::make_shared<StackValue>(value);
+
+                // array-set leaves the table it changed, as the interpreter does.
+                m_stack.push(arrayValue);
+                advanceIP();
+                break;
+            }
+
+            case OpCode::STRUCT_GET: {
+                if (m_stack.size() < 2) {
+                    throw fail("[ERROR]: struct-get requires struct and key");
+                }
+                const StackValue keyValue = m_stack.pop();
+                const StackValue objectValue = m_stack.pop();
+
+                if (!std::holds_alternative<std::string>(keyValue)) {
+                    throw fail("[ERROR]: struct-get expects string key");
+                }
+                const EzTable& object = expectTableFor(objectValue, "[ERROR]: struct-get expects table under key");
+
+                const auto it = object.entries.find(EzTableKey{std::get<std::string>(keyValue)});
+                if (it == object.entries.end()) {
+                    // A missing key is nil, not an error: the interpreter's rule.
+                    m_stack.push(StackValue{std::monostate{}});
+                } else {
+                    m_stack.push(*it->second);
+                }
+                advanceIP();
+                break;
+            }
+
+            case OpCode::STRUCT_SET: {
+                if (m_stack.size() < 3) {
+                    throw fail("[ERROR]: struct-set requires struct, key, value");
+                }
+                const StackValue value = m_stack.pop();
+                const StackValue keyValue = m_stack.pop();
+                StackValue objectValue = m_stack.pop();
+
+                if (!std::holds_alternative<std::string>(keyValue)) {
+                    throw fail("[ERROR]: struct-set expects string key");
+                }
+                EzTable& object = expectTableFor(objectValue, "[ERROR]: struct-set expects table under key/value");
+                object.entries[EzTableKey{std::get<std::string>(keyValue)}] =
+                    std::make_shared<StackValue>(value);
+
+                m_stack.push(objectValue);
                 advanceIP();
                 break;
             }

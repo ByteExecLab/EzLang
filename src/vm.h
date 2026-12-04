@@ -115,6 +115,10 @@ private:
      */
     bool m_inWhileCondition = false;
 
+    /** Where each open `[` and `{` began, so a literal can collect its own items. */
+    std::vector<std::size_t> m_arrayMarks;
+    std::vector<std::size_t> m_structMarks;
+
     NativeLookup m_nativeLookup;
     Interpreter* m_nativeHost = nullptr;
 

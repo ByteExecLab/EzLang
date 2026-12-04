@@ -60,6 +60,34 @@ enum class OpCode {
      */
     NATIVE_CALL,
 
+    /**
+     * Table literals.
+     *
+     * `ARRAY_START` records how tall the stack is; `ARRAY_END` collects what was
+     * pushed above that mark into a new table. The count is kept in the VM
+     * rather than in the instruction because literals nest.
+     *
+     * `STRUCT_START`/`STRUCT_END` do the same for key/value pairs. Both need a
+     * depth of their own: a `[` with no `]` must be refused, not guessed at.
+     */
+    ARRAY_START,
+    ARRAY_END,
+    STRUCT_START,
+    STRUCT_END,
+
+    /**
+     * The built-in array and struct accessors.
+     *
+     * They are opcodes rather than natives because the tokenizer gives them
+     * their own token types: `array-get` is not an identifier, so nothing can
+     * look it up in the host's registry.
+     */
+    ARRAY_LEN,
+    ARRAY_GET,
+    ARRAY_SET,
+    STRUCT_GET,
+    STRUCT_SET,
+
     // A loop's condition test: the same as JUMP_IF_FALSE, but a failure to find
     // a condition names the loop, as the interpreter's message does.
     JUMP_IF_FALSE_WHILE,
@@ -170,6 +198,15 @@ inline const char* toString(OpCode op) {
         case OpCode::JUMP:          return "JUMP";
         case OpCode::JUMP_IF_FALSE: return "JUMP_IF_FALSE";
         case OpCode::NATIVE_CALL:   return "NATIVE_CALL";
+        case OpCode::ARRAY_START:   return "ARRAY_START";
+        case OpCode::ARRAY_END:     return "ARRAY_END";
+        case OpCode::STRUCT_START:  return "STRUCT_START";
+        case OpCode::STRUCT_END:    return "STRUCT_END";
+        case OpCode::ARRAY_LEN:     return "ARRAY_LEN";
+        case OpCode::ARRAY_GET:     return "ARRAY_GET";
+        case OpCode::ARRAY_SET:     return "ARRAY_SET";
+        case OpCode::STRUCT_GET:    return "STRUCT_GET";
+        case OpCode::STRUCT_SET:    return "STRUCT_SET";
         case OpCode::JUMP_IF_FALSE_WHILE: return "JUMP_IF_FALSE_WHILE";
         case OpCode::CALL:          return "CALL";
         case OpCode::RET:           return "RET";

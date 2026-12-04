@@ -1154,8 +1154,8 @@ anything a host depends on.
 What the VM does run today: literals, arithmetic, `print`, the variable forms —
 `let`, `set`, `var`, `@name`, `value ! name` — word definitions and calls,
 `if`/`else`/`endif`, `while`/`do`/`end`, `break`, `continue`, `return`, the six
-comparisons, the stack shufflers and the host's native words, with the
-interpreter's rules for all of them (a frame per call, `let` refusing a
+comparisons, the stack shufflers, table literals and accessors, and the host's
+native words, with the interpreter's rules for all of them (a frame per call, `let` refusing a
 rebind, `set` reaching only a local it can see, globals only through their
 explicit syntax, arity checked at the call site, a call-depth limit).
 

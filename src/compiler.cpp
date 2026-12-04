@@ -636,6 +636,44 @@ namespace {
             // word. The VM decides at compile time instead - a name the program
             // defines as a word is a call, anything else is a local read - which
             // is why a local and a word cannot share a name on this backend.
+            // A literal is a mark and a collection, exactly as the interpreter
+            // runs it, so the items in between compile like any other code.
+            case TokenType::ARRAY_START:
+                emit(Instruction(OpCode::ARRAY_START), tokenIndex);
+                break;
+
+            case TokenType::ARRAY_END:
+                emit(Instruction(OpCode::ARRAY_END), tokenIndex);
+                break;
+
+            case TokenType::STRUCT_START:
+                emit(Instruction(OpCode::STRUCT_START), tokenIndex);
+                break;
+
+            case TokenType::STRUCT_END:
+                emit(Instruction(OpCode::STRUCT_END), tokenIndex);
+                break;
+
+            case TokenType::ARRAY_LEN:
+                emit(Instruction(OpCode::ARRAY_LEN), tokenIndex);
+                break;
+
+            case TokenType::ARRAY_GET:
+                emit(Instruction(OpCode::ARRAY_GET), tokenIndex);
+                break;
+
+            case TokenType::ARRAY_SET:
+                emit(Instruction(OpCode::ARRAY_SET), tokenIndex);
+                break;
+
+            case TokenType::STRUCT_GET:
+                emit(Instruction(OpCode::STRUCT_GET), tokenIndex);
+                break;
+
+            case TokenType::STRUCT_SET:
+                emit(Instruction(OpCode::STRUCT_SET), tokenIndex);
+                break;
+
             case TokenType::IDENTIFIER: {
                 const auto& name = std::get<std::string>(token.value);
                 if (const auto word = words.find(name); word != words.end()) {

@@ -634,10 +634,12 @@ ok
     void vmFailuresAreStructuredErrors() {
         EzEngine engine;
 
-        // `swap` compiles now, so this uses a token the VM really cannot
-        // compile: the test is about how a compile failure is reported, and it
-        // must keep failing for the reason it names.
-        const auto program = engine.compile("1 2 swap\n[ 1 ]\nprint", "vm.ez");
+        // This needs a token the VM really cannot compile, and that list keeps
+        // shrinking: `swap` went, then `[ 1 ]`. `.foo` is the one left - struct
+        // access, which the tokenizer gives its own token. The test is about
+        // how a compile failure is reported, so it must keep failing for the
+        // reason it names: check the message, not just that it failed.
+        const auto program = engine.compile("x .foo", "vm.ez");
 
         try {
             engine.runVm(program);
@@ -646,9 +648,12 @@ ok
                     std::string("expected Runtime, got ") + phaseName(e.error().phase));
             require(e.error().module == "vm.ez",
                     "a VM failure should name the module, got '" + e.error().module + "'");
-            require(e.error().line == 2,
-                    "an unsupported token should be reported at line 2, got " +
+            require(e.error().line == 1,
+                    "an unsupported token should be reported at line 1, got " +
                     std::to_string(e.error().line));
+            require(e.error().message.find("unsupported token") != std::string::npos,
+                    "the failure should name the unsupported token, got '" +
+                    e.error().message + "'");
             require(e.error().column != 0, "an unsupported token should carry a column");
             return;
         } catch (const std::exception& e) {

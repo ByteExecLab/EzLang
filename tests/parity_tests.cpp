@@ -215,8 +215,6 @@ namespace {
             // inside a loop body starts fresh each time round; the VM has one
             // frame per call, so the second iteration rebinds.
             {"block_scope.ez", "behaviour"},
-            {"collections.ez", "compile"},
-            {"empty_literals.ez", "compile"},
             // A word defined inside a call is lexical there; the VM still
             // registers every definition as module-wide, so `greet` stays the
             // nested one after the call returns.
@@ -225,9 +223,6 @@ namespace {
             {"module_environments.ez", "behaviour"},
 
 
-            {"table_basic.ez", "compile"},
-            {"table_helpers.ez", "compile"},
-            {"table_reference.ez", "compile"},
         };
         return gaps;
     }
@@ -406,6 +401,18 @@ namespace {
             {"while with an empty stack",
              "while do\n  1 print\nend\n",
              "WHILE condition stack underflow"},
+            {"array-get past the end",
+             "[ 1 2 ]\n5 array-get\n",
+             "array-get index out of range"},
+            {"array-get on something that is not a table",
+             "5 0 array-get\n",
+             "array-get expects table under index"},
+            {"a struct literal with an odd number of items",
+             "{ \"a\" 1 \"b\" }\n",
+             "Struct literal expects key/value pairs"},
+            {"a struct literal with a key that is not a string",
+             "{ 1 \"one\" }\n",
+             "Struct keys must be strings"},
             {"return outside a word",
              "return\n",
              "'return' used outside of a word"},
@@ -555,6 +562,71 @@ namespace {
     }
 
     /**
+     * Table literals and the accessors agree, including where they refuse.
+     *
+     * A literal is a mark and a collection, so the cases worth pinning are the
+     * ones a mark could get wrong: a literal inside a literal, a value already
+     * on the stack below the mark, and an empty one.
+     */
+    void bothEnginesBuildTheSameTables() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"a literal nested in a literal",
+             "[ 1 [ 2 3 ] ]\n"
+             "dup 0 array-get print\n"
+             "dup 1 array-get dup array-len print 1 array-get print\n"
+             "drop\n",
+             "1\n2\n3\n"},
+            {"an empty literal is a table, not the stack",
+             "99\n"
+             "[ ]\n"
+             "dup array-len print\n"
+             "swap print\n",
+             "0\n99\n"},
+            {"a struct keeps string keys",
+             "{ \"a\" 1 \"b\" \"two\" }\n"
+             "dup \"a\" struct-get print\n"
+             "dup \"b\" struct-get print\n"
+             "\"missing\" struct-get print\n",
+             "1\n\"two\"\nnil\n"},
+            {"array-set leaves the table it changed",
+             "[ 1 2 3 ]\n"
+             "1 99 array-set\n"
+             "dup 1 array-get print\n"
+             "dup array-len print\n"
+             "drop\n",
+             "99\n3\n"},
+            {"a literal built inside a word",
+             "word three 0\n"
+             "    [ 10 20 30 ]\n"
+             "end\n"
+             "three dup array-len print 2 array-get print\n",
+             "3\n30\n"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(interpreted.ok, testCase.name + ": the interpreter should run this: " +
+                                      interpreted.phase + " " + interpreted.message);
+            check(vm.ok, testCase.name + ": the VM should run this: " +
+                             vm.phase + " " + vm.message);
+            check(interpreted.output == testCase.expected,
+                  testCase.name + ": the interpreter's output should be '" + testCase.expected +
+                      "', was '" + interpreted.output + "'");
+            check(vm.output == testCase.expected,
+                  testCase.name + ": the VM's output should be '" + testCase.expected +
+                      "', was '" + vm.output + "'");
+        }
+    }
+
+    /**
      * A gap is recorded for the right reason.
      *
      * A script listed as a compile gap must fail on the VM at compile time: if
@@ -598,6 +670,7 @@ int main() {
     bothEnginesRefuseTheSameControlFlowMistakes();
     bothEnginesReturnTheSameWay();
     bothEnginesCallTheSameNatives();
+    bothEnginesBuildTheSameTables();
     everyRecordedGapStillFailsTheWayItIsRecorded();
 
     std::cout << (failures == 0 ? "  ok   " : "  FAIL ") << (checks - failures) << "/" << checks
