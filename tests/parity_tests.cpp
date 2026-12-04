@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -74,6 +75,9 @@ namespace {
         }
     };
 
+    /** Every script under tests/, declared before the runners that use it. */
+    std::vector<fs::path> scripts();
+
     /** The same run as runOn, from source text a test wrote itself. */
     Outcome runSource(const std::string& source, const std::string& moduleName, const bool useVm) {
         Outcome outcome;
@@ -121,9 +125,35 @@ namespace {
 
         EzEngineConfig config;
         config.nativeRegistrars = {registerStdIo};
-        config.importResolver = [&script](const std::string&, const std::string& requested) {
-            // Same rule the CLI uses: a sibling of the importing file.
-            const fs::path resolved = script.parent_path() / requested;
+        config.importResolver = [&script](const std::string& fromModule, const std::string& requested) {
+            // Same rule the CLI uses: a sibling of the importing file, not of
+            // the root script - a nested include resolves against its own
+            // module, or a diamond include would not find the shared leaf.
+            // A nested module resolves against its own file, so the first
+            // match by name is not enough: `common.ez` also matches a sibling
+            // of the root script. Prefer the file under the same directory
+            // tree, and fall back to any match when the resolver is handed a
+            // module the root's tree does not hold.
+            fs::path from = script;
+            if (!fromModule.empty() && fromModule != script.filename().string()) {
+                // Candidates under the root's tree, so `include/common.ez` wins
+                // over a same-named file beside the root.
+                std::vector<fs::path> matches;
+                for (const auto& candidate : scripts()) {
+                    if (candidate.filename().string() == fromModule) {
+                        matches.push_back(candidate);
+                    }
+                }
+                const auto preferred = std::find_if(matches.begin(), matches.end(), [&](const fs::path& c) {
+                    return fs::relative(c, script.parent_path()).string().rfind("..", 0) != 0;
+                });
+                if (preferred != matches.end()) {
+                    from = *preferred;
+                } else if (!matches.empty()) {
+                    from = matches.front();
+                }
+            }
+            const fs::path resolved = from.parent_path() / requested;
             std::ifstream file(resolved, std::ios::binary);
             std::ostringstream text;
             text << file.rdbuf();
@@ -191,7 +221,7 @@ namespace {
             // registers every definition as module-wide, so `greet` stays the
             // nested one after the call returns.
             {"lexical_words.ez", "behaviour"},
-            {"include_once.ez", "behaviour"},
+
             {"module_environments.ez", "behaviour"},
             {"return_classify.ez", "compile"},
             {"string_escapes.ez", "behaviour"},
@@ -215,8 +245,10 @@ namespace {
         for (int up = 0; up < 6; ++up) {
             const fs::path candidate = dir / "tests";
             if (fs::is_directory(candidate)) {
-                for (const auto& entry : fs::directory_iterator(candidate)) {
-                    if (entry.path().extension() == ".ez") {
+                // Recursive: a script in a subfolder is still a script, and an
+                // included module has to be findable by name.
+                for (const auto& entry : fs::recursive_directory_iterator(candidate)) {
+                    if (entry.is_regular_file() && entry.path().extension() == ".ez") {
                         found.push_back(entry.path());
                     }
                 }
@@ -248,6 +280,11 @@ namespace {
             const std::string name = script.filename().string();
             const Outcome interpreted = runOn(script, false);
             const Outcome vm = runOn(script, true);
+            if (std::getenv("EZLANG_PARITY_VERBOSE")) {
+                std::cout << "    " << name << "\n"
+                          << "      interpreter: " << interpreted.describe() << "\n"
+                          << "      vm         : " << vm.describe() << "\n";
+            }
 
             const bool same = interpreted.ok == vm.ok &&
                               interpreted.output == vm.output &&
