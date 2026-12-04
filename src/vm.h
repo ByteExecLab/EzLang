@@ -30,7 +30,11 @@ public:
     explicit VM(BytecodeProgram program,
                 EzHostIo hostIo = {},
                 std::string moduleName = "<memory>")
-    : m_program(std::move(program)), m_hostIo(std::move(hostIo)), m_moduleName(std::move(moduleName)) {}
+    : m_program(std::move(program)), m_hostIo(std::move(hostIo)), m_moduleName(std::move(moduleName)) {
+        // One set of globals per module the program was built from, so an
+        // instruction's module index is all the VM needs to tell them apart.
+        m_moduleGlobals.resize(m_program.modules.empty() ? 1 : m_program.modules.size());
+    }
 
     /**
      * How a native word is reached.
@@ -96,6 +100,15 @@ private:
          * locals.
          */
         std::size_t blockBase = 0;
+
+        /**
+         * The module this frame's code came from, as an index into the
+         * program's modules.
+         *
+         * A bare word call resolves to the running module's own definition, so
+         * the frame has to know which module is running.
+         */
+        int32_t module = 0;
     };
 
     /**
@@ -153,7 +166,16 @@ private:
     std::size_t m_ip = 0; // instruction pointer
 
     std::vector<Frame> m_frames{Frame{}};
-    std::unordered_map<std::string, StackValue> m_globals;
+
+    /**
+     * Each module's globals, indexed the way the program's instructions index
+     * them. Two modules may each have their own `score`, and an instruction's
+     * module index says which one it means; index 0 is the program's own.
+     */
+    std::vector<std::unordered_map<std::string, StackValue>> m_moduleGlobals;
+
+    /** The globals an instruction with this module index reads and writes. */
+    [[nodiscard]] std::unordered_map<std::string, StackValue>& globalsFor(const Instruction& ins);
 
     /** How many calls deep the program may go, matching the interpreter. */
     static constexpr std::size_t kMaxCallDepth = 256;

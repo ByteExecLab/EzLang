@@ -6,7 +6,6 @@
 #include "Interpreter.h"
 
 #include <algorithm>
-#include <iostream>
 #include <variant>
 
 namespace {
@@ -32,6 +31,18 @@ namespace {
         }
         return *table;
     }
+}
+
+std::unordered_map<std::string, StackValue>& VM::globalsFor(const Instruction& ins) {
+    // A program that never named a module still needs one table to use.
+    if (m_moduleGlobals.empty()) {
+        m_moduleGlobals.emplace_back();
+    }
+    const std::size_t index = ins.argModule < 0 ? 0 : static_cast<std::size_t>(ins.argModule);
+    if (index >= m_moduleGlobals.size()) {
+        throw fail("[VM]: Invalid module index for a global");
+    }
+    return m_moduleGlobals[index];
 }
 
 void VM::leaveBlockFrame() {
@@ -696,10 +707,53 @@ void VM::run() {
             // Globals are reachable only through their explicit syntax, so a
             // bare name is never an implicit global read.
             case OpCode::GLOBAL_GET: {
+                const std::size_t previousIp = m_ip;
                 const std::string& name = nameAt(ins, "GLOBAL_GET");
-                if (const auto it = m_globals.find(name); it != m_globals.end()) {
+                // A name this module cannot see is looked for in the modules
+                // that have it, before the module's own table is consulted.
+                if (ins.resolvedAtRun) {
+                    bool found = false;
+                    for (auto& globals : m_moduleGlobals) {
+                        if (const auto it = globals.find(name); it != globals.end()) {
+                            m_stack.push(it->second);
+                            advanceIP();
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (found) {
+                        break;
+                    }
+                    throw fail("[VM]: Undefined variable '" + name + "'");
+                }
+
+                auto& globals = globalsFor(ins);
+                if (const auto it = globals.find(name); it != globals.end()) {
                     m_stack.push(it->second);
                     advanceIP();
+                    break;
+                }
+
+                // A name this module does not have may be one it imported, or
+                // one its own module declares under a name the compiler could
+                // not tie down. The running module is the frame's, not the
+                // instruction's: a word body is compiled once and called from
+                // every module that reaches it, and `@score` inside it means the
+                // running module's `score` - which is what the interpreter
+                // reads too. So the frame's module is searched first, then the
+                // rest, and only a name nowhere at all is undefined.
+                const std::size_t here = static_cast<std::size_t>(
+                    m_frames.empty() ? 0 : m_frames.back().module);
+                for (std::size_t offset = 0; offset < m_moduleGlobals.size(); ++offset) {
+                    const std::size_t other = (here + offset) % m_moduleGlobals.size();
+                    if (const auto it = m_moduleGlobals[other].find(name);
+                        it != m_moduleGlobals[other].end()) {
+                        m_stack.push(it->second);
+                        advanceIP();
+                        break;
+                    }
+                }
+                if (m_ip != previousIp) {
                     break;
                 }
 
@@ -707,27 +761,29 @@ void VM::run() {
             }
             case OpCode::GLOBAL_SET: {
                 const std::string& name = nameAt(ins, "GLOBAL_SET");
-                if (!m_globals.contains(name)) {
+                auto& globals = globalsFor(ins);
+                if (!globals.contains(name)) {
                     throw fail("[VM]: Undefined variable '" + name + "'");
                 }
                 if (m_stack.empty()) {
                     throw fail("[VM]: Cannot store variable: Stack is empty");
                 }
 
-                m_globals[name] = m_stack.pop();
+                globals[name] = m_stack.pop();
                 advanceIP();
                 break;
             }
             case OpCode::GLOBAL_DEFINE: {
                 const std::string& name = nameAt(ins, "GLOBAL_DEFINE");
-                if (m_globals.contains(name)) {
+                auto& globals = globalsFor(ins);
+                if (globals.contains(name)) {
                     throw fail("[VM]: Variable '" + name + "' has already been defined");
                 }
                 if (m_stack.empty()) {
                     throw fail("[VM]: Cannot define a variable: expected an initial value on the stack before 'var'");
                 }
 
-                m_globals.emplace(name, m_stack.pop());
+                globals.emplace(name, m_stack.pop());
                 advanceIP();
                 break;
             }
@@ -766,11 +822,44 @@ void VM::run() {
                 break;
             }
             case OpCode::CALL: {
-                const auto index = static_cast<std::size_t>(ins.argInt);
-                if (index >= m_program.words.size()) {
-                    throw fail("[VM]: Invalid word index for CALL");
+                const BytecodeWord* found = nullptr;
+                if (ins.argIndex >= 0) {
+                    // A call the compiler could not bind where it was written:
+                    // the name is resolved here, which is where the interpreter
+                    // resolves it too.
+                    const std::string& name = nameAt(ins, "CALL");
+                    const auto single = m_program.namedWords.find(name);
+                    const auto many = m_program.wordDefinitions.find(name);
+                    if (single == m_program.namedWords.end() &&
+                        (many == m_program.wordDefinitions.end() || many->second.empty())) {
+                        throw fail("[ERROR]: Unknown word '" + name + "'");
+                    }
+                    if (many != m_program.wordDefinitions.end() && !many->second.empty()) {
+                        // A name two modules both define: the running module's
+                        // own definition first, since a body reaches its own
+                        // module's words and never another module's word that
+                        // happens to share the name. A module without one of its
+                        // own falls back to the first definition anywhere.
+                        const auto& definitions = many->second;
+                        const int32_t here = static_cast<int32_t>(m_frames.back().module);
+                        const auto own = std::find_if(
+                            definitions.begin(), definitions.end(),
+                            [this, here](const int32_t index) {
+                                return m_program.words[static_cast<std::size_t>(index)].module == here;
+                            });
+                        const int32_t chosen = own != definitions.end() ? *own : definitions.front();
+                        found = &m_program.words[static_cast<std::size_t>(chosen)];
+                    } else {
+                        found = &m_program.words[static_cast<std::size_t>(single->second)];
+                    }
+                } else {
+                    const auto index = static_cast<std::size_t>(ins.argInt);
+                    if (index >= m_program.words.size()) {
+                        throw fail("[VM]: Invalid word index for CALL");
+                    }
+                    found = &m_program.words[index];
                 }
-                const BytecodeWord& word = m_program.words[index];
+                const BytecodeWord& word = *found;
 
                 // Arity is checked at the call, like the interpreter: the
                 // caller is responsible for leaving the arguments on the stack.
@@ -795,6 +884,7 @@ void VM::run() {
                 frame.returnIp = m_ip + 1;
                 frame.word = word.name;
                 frame.blockBase = m_blockFrameIndex.size();
+                frame.module = word.module;
                 m_frames.push_back(std::move(frame));
 
                 m_ip = word.entry;

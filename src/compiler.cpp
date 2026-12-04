@@ -7,6 +7,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
@@ -41,6 +42,29 @@ namespace {
         int frameDepth = 0;
     };
 
+    /** Which index in `program.modules` a module name has. */
+    static int32_t moduleIndex(const BytecodeProgram& program, const std::string& module) {
+        const auto it = std::find(program.modules.begin(), program.modules.end(), module);
+        if (it == program.modules.end()) {
+            return 0; // the program's own module
+        }
+        return static_cast<int32_t>(it - program.modules.begin());
+    }
+
+    /** One `word` definition: its index in `BytecodeProgram::words`, and its module. */
+    struct WordSite {
+        int32_t index = 0;
+        std::string module;
+        /** Where the `word` token sits, so a header finds its own slot. */
+        std::size_t header = 0;
+    };
+
+    /** Every definition in the program, in definition order. */
+    std::vector<WordSite> wordSites;
+
+    /** Where each name was first defined, so a header can find its own site. */
+    std::unordered_map<std::string, std::size_t> firstSiteByName;
+
     /** Where the running word's own frame was opened, innermost last. */
     std::vector<std::size_t> wordFrames;
 
@@ -59,6 +83,9 @@ namespace {
                      std::unordered_map<std::string, int32_t>& nameConstants,
                      const std::unordered_map<std::string, int32_t>& words,
                      const std::unordered_set<std::string>& natives,
+                     const std::unordered_set<std::string>& wordsElsewhere,
+                     const std::unordered_set<std::string>& globalsHere,
+                     const std::unordered_set<std::string>& globalsElsewhere,
                      std::vector<LoopPatch>& loops,
                      int wordDepth,
                      int blockDepth);
@@ -214,27 +241,149 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     BytecodeProgram program;
     std::unordered_map<std::string, int32_t> nameConstants;
 
+    // Every module the tokens mention, the program's own first: an instruction
+    // that names no module means that one.
+    if (!tokens.empty()) {
+        program.modules.push_back(tokens.front().module);
+    }
+    for (const Token& token : tokens) {
+        if (std::find(program.modules.begin(), program.modules.end(), token.module) ==
+            program.modules.end()) {
+            program.modules.push_back(token.module);
+        }
+    }
+
+    // Words declared by a module other than the program's own. A bare name in
+    // this set is a call the interpreter resolves at run time, so the VM keeps
+    // the name and resolves it the same way.
+    std::unordered_set<std::string> wordsElsewhere;
+
+    // Every `word` the program defines, in definition order. A module can
+    // define a name another module defines too, so the declaration pass keeps
+    // the list rather than one index per name: `words` alone cannot say which
+    // definition a given `word` header belongs to.
+    wordSites.clear();
+    firstSiteByName.clear();
+
+    // The same for globals: a name this module never declares may belong to
+    // another module, and only that module's table has its value.
+    std::unordered_set<std::string> globalsElsewhere;
+    std::unordered_set<std::string> globalsHere;
+
     // Words are declared before anything runs, so a call may appear above the
     // definition it names.
+    //
     std::unordered_map<std::string, int32_t> words;
+
     for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
         if (tokens[i].type != TokenType::WORD || tokens[i + 1].type != TokenType::IDENTIFIER) {
             continue;
         }
         const auto& name = std::get<std::string>(tokens[i + 1].value);
-        if (words.contains(name)) {
+        const auto site = WordSite{
+            .index = static_cast<int32_t>(program.words.size()),
+            .module = tokens[i].module,
+            .header = i
+        };
+        wordSites.push_back(site);
+
+        // Every definition gets a slot: two modules can define the same name,
+        // and each header has to compile its own body into its own entry.
+        program.words.push_back(BytecodeWord{
+            .name = name,
+            .module = moduleIndex(program, tokens[i].module)
+        });
+        firstSiteByName.emplace(name, wordSites.size() - 1);
+
+        if (!words.contains(name)) {
+            words.emplace(name, site.index);
+        }
+
+        if (!program.modules.empty() && tokens[i].module != program.modules.front()) {
+            wordsElsewhere.insert(name);
+        }
+    }
+
+    // A call written in a module that defines the name itself is bound to that
+    // module's definition. Every other module has to resolve it by name, which
+    // is what the interpreter does too: a body reaches its own module's words,
+    // never another module's word of the same name.
+    //
+    // Only a name two modules both define can tell the two apart, so only those
+    // are collected here: leaving every imported word to run time would bind
+    // nothing, and the bytecode would stop saying what it means.
+    std::unordered_map<std::string, int32_t> ambiguous;
+    for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
+        if (tokens[i].type != TokenType::WORD || tokens[i + 1].type != TokenType::IDENTIFIER) {
             continue;
         }
-        words.emplace(name, static_cast<int32_t>(program.words.size()));
-        program.words.push_back(BytecodeWord{.name = name});
+        const auto& name = std::get<std::string>(tokens[i + 1].value);
+        if (!ambiguous.contains(name) && !firstSiteByName.contains(name)) {
+            continue;
+        }
+        if (ambiguous.contains(name)) {
+            words.erase(name);
+            continue;
+        }
+        const WordSite& site = wordSites[firstSiteByName.at(name)];
+        const bool sameModule = site.module == tokens[i].module;
+        if (sameModule) {
+            words[name] = site.index;
+        } else {
+            words.erase(name);
+            ambiguous.emplace(name, site.index);
+        }
+    }
+
+    // A name any module defines more than once has no single definition a call
+    // could bind to, so it is resolved by name at run time as well.
+    for (const auto& [name, site] : ambiguous) {
+        (void) site;
+        wordsElsewhere.insert(name);
     }
 
     // A bare name that is neither a word the program defines nor a native is a
     // local read, which is why the compiler has to be told about the natives.
     std::unordered_set<std::string> natives(nativeNames.begin(), nativeNames.end());
 
+    // Which globals each module declares, from the `var` forms the tokens spell.
+    for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
+        if (tokens[i].type != TokenType::VAR || tokens[i + 1].type != TokenType::IDENTIFIER) {
+            continue;
+        }
+        // A global is a module's own: the same name in two modules is two
+        // globals, so a name only counts as "here" if this program's own module
+        // declares it.
+        const auto& name = std::get<std::string>(tokens[i + 1].value);
+        if (!program.modules.empty() && tokens[i].module == program.modules.front()) {
+            globalsHere.insert(name);
+        } else {
+            globalsElsewhere.insert(name);
+        }
+    }
+
     std::vector<LoopPatch> loops;
-    compileInto(program, tokens, nameConstants, words, natives, loops, 0, 0);
+    compileInto(program, tokens, nameConstants, words, natives, wordsElsewhere, globalsHere,
+                globalsElsewhere, loops, 0, 0);
+
+    // A call the compiler left unresolved carries the bare name, so every
+    // definition has to be reachable by name at run time. The VM picks the
+    // running module's own definition where there is one.
+    for (const auto& site : wordSites) {
+        const std::string& name = program.words[static_cast<std::size_t>(site.index)].name;
+        program.namedWords.emplace(name, site.index);
+    }
+
+    // Only a name two modules both define needs the whole list: every other
+    // name has one definition, which `namedWords` already holds.
+    for (const auto& [name, index] : ambiguous) {
+        (void) index;
+        for (const auto& site : wordSites) {
+            if (program.words[static_cast<std::size_t>(site.index)].name == name) {
+                program.wordDefinitions[name].push_back(site.index);
+            }
+        }
+    }
 
     // The trailing halt belongs to no token.
     program.code.emplace_back(OpCode::HLT);
@@ -249,6 +398,9 @@ namespace {
                      std::unordered_map<std::string, int32_t>& nameConstants,
                      const std::unordered_map<std::string, int32_t>& words,
                      const std::unordered_set<std::string>& natives,
+                     const std::unordered_set<std::string>& wordsElsewhere,
+                     const std::unordered_set<std::string>& globalsHere,
+                     const std::unordered_set<std::string>& globalsElsewhere,
                      std::vector<LoopPatch>& loops,
                      int wordDepth,
                      int blockDepth) {
@@ -444,7 +596,8 @@ namespace {
                 const std::size_t ifEnter = program.code.size();
                 emit(Instruction(OpCode::BLOCK_ENTER, 0), tokenIndex);
                 const std::size_t ifBodyStart = program.code.size();
-                compileInto(program, ifBranch, nameConstants, words, natives, loops, wordDepth,
+                compileInto(program, ifBranch, nameConstants, words, natives, wordsElsewhere,
+                            globalsHere, globalsElsewhere, loops, wordDepth,
                             blockDepth + 1);
                 for (std::size_t i = ifBodyStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += tokenIndex + 1;
@@ -466,7 +619,8 @@ namespace {
                 const std::size_t elseEnter = program.code.size();
                 emit(Instruction(OpCode::BLOCK_ENTER, 0), branches.elseToken);
                 const std::size_t firstInstruction = program.code.size();
-                compileInto(program, elseBranch, nameConstants, words, natives, loops, wordDepth,
+                compileInto(program, elseBranch, nameConstants, words, natives, wordsElsewhere,
+                            globalsHere, globalsElsewhere, loops, wordDepth,
                             blockDepth + 1);
                 for (std::size_t i = firstInstruction; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += elseStart;
@@ -507,7 +661,8 @@ namespace {
                 const std::vector<Token> condition(
                     tokens.begin() + static_cast<long>(tokenIndex + 1),
                     tokens.begin() + static_cast<long>(loop.doToken));
-                compileInto(program, condition, nameConstants, words, natives, loops, wordDepth,
+                compileInto(program, condition, nameConstants, words, natives, wordsElsewhere,
+                            globalsHere, globalsElsewhere, loops, wordDepth,
                             blockDepth);
                 for (std::size_t i = conditionStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += tokenIndex + 1;
@@ -534,7 +689,8 @@ namespace {
                 const std::vector<Token> body(
                     tokens.begin() + static_cast<long>(loop.doToken + 1),
                     tokens.begin() + static_cast<long>(loop.endToken));
-                compileInto(program, body, nameConstants, words, natives, loops, wordDepth,
+                compileInto(program, body, nameConstants, words, natives, wordsElsewhere,
+                            globalsHere, globalsElsewhere, loops, wordDepth,
                             blockDepth + 1);
                 for (std::size_t i = bodyStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += loop.doToken + 1;
@@ -607,8 +763,31 @@ namespace {
                 const std::size_t end = matchingEnd(tokens, tokenIndex);
 
                 // The declaration pass already reserved this word's slot, so a
-                // call compiled earlier points at the right entry.
-                const auto wordIndex = words.at(name);
+                // call compiled earlier points at the right entry. `words` holds
+                // only names that are unambiguous, so find this definition among
+                // the sites the pass recorded.
+                //
+                // Bodies are compiled depth-first, so a module's second
+                // definition of a name is compiled while its first is still
+                // open. Matching on the name alone would land on the first
+                // every time; the header's own token position is what tells
+                // them apart.
+                int32_t wordIndex = -1;
+                for (const auto& site : wordSites) {
+                    if (site.module != token.module || site.header != tokenIndex) {
+                        continue;
+                    }
+                    wordIndex = site.index;
+                    break;
+                }
+                if (wordIndex < 0) {
+                    throw EzException(EzError{
+                        .phase = EzErrorPhase::Runtime,
+                        .message = "compileToBytecode: no declaration for word '" + name + "'",
+                        .module = token.module, .line = token.line, .column = token.column,
+                        .snippet = {}
+                    });
+                }
                 program.words[static_cast<std::size_t>(wordIndex)].arity = arity;
 
                 // Skip the body while walking the program: a definition is not
@@ -632,7 +811,8 @@ namespace {
                                                     tokens.begin() + static_cast<long>(end));
                 const std::size_t firstInstruction = program.code.size();
                 std::vector<LoopPatch> wordLoops; // a body starts outside any loop
-                compileInto(program, bodyTokens, nameConstants, words, natives, wordLoops, wordDepth + 1, 0);
+                compileInto(program, bodyTokens, nameConstants, words, natives, wordsElsewhere,
+                            globalsHere, globalsElsewhere, wordLoops, wordDepth + 1, 0);
 
                 // Every body ends with a return, so a call can never fall out of
                 // the end of its own body into the code that follows.
@@ -689,12 +869,30 @@ namespace {
             }
             case TokenType::LOAD_VARIABLE: {
                 const auto& name = std::get<std::string>(token.value);
-                emit(Instruction(OpCode::GLOBAL_GET, 0, nameConstant(name)), tokenIndex);
+                // A global this module does not declare: leave the module open
+                // and let the VM find the module that has it.
+                const bool elsewhere = !globalsHere.contains(name) && globalsElsewhere.contains(name);
+                Instruction read(OpCode::GLOBAL_GET, 0, nameConstant(name));
+                read.argModule = elsewhere ? -1 : moduleIndex(program, token.module);
+                read.resolvedAtRun = elsewhere;
+
+                // A name only some other module declares is not necessarily the
+                // running module's own global: the word holding this instruction
+                // can be called from a module that has its own `score`. Whether
+                // that is so is known at run time, from the frame's module, so a
+                // name declared anywhere but here is always resolved then.
+                if (globalsElsewhere.contains(name) && !globalsHere.contains(name)) {
+                    read.argModule = -1;
+                    read.resolvedAtRun = true;
+                }
+                emit(read, tokenIndex);
                 break;
             }
             case TokenType::STORE_VARIABLE: {
                 const auto& name = std::get<std::string>(token.value);
-                emit(Instruction(OpCode::GLOBAL_SET, 0, nameConstant(name)), tokenIndex);
+                emit(Instruction::inModule(Instruction(OpCode::GLOBAL_SET, 0, nameConstant(name)),
+                                           moduleIndex(program, token.module)),
+                     tokenIndex);
                 break;
             }
             case TokenType::VAR: {
@@ -710,7 +908,9 @@ namespace {
                     });
                 }
                 const auto& name = std::get<std::string>(tokens[tokenIndex + 1].value);
-                emit(Instruction(OpCode::GLOBAL_DEFINE, 0, nameConstant(name)), tokenIndex);
+                emit(Instruction::inModule(Instruction(OpCode::GLOBAL_DEFINE, 0, nameConstant(name)),
+                                           moduleIndex(program, token.module)),
+                     tokenIndex);
                 ++tokenIndex; // the name is part of this instruction
                 break;
             }
@@ -769,6 +969,14 @@ namespace {
                 // where it is called rather than where it was compiled.
                 if (natives.contains(name)) {
                     emit(Instruction(OpCode::NATIVE_CALL, 0, nameConstant(name)), tokenIndex);
+                    break;
+                }
+                // Not a word this module can see. The interpreter falls back to
+                // a word from another module at run time - a module's own word
+                // called from another module's body - so the VM keeps the name
+                // and looks it up when the call is made. argIndex carries it.
+                if (!name.empty() && wordsElsewhere.contains(name)) {
+                    emit(Instruction(OpCode::CALL, 0, nameConstant(name)), tokenIndex);
                     break;
                 }
                 emit(Instruction(OpCode::LOCAL_GET, 0, nameConstant(name)), tokenIndex);

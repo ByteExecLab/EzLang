@@ -6,6 +6,7 @@
 #define EZLANG_BYTECODE_H
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "Common.h"
@@ -138,10 +139,39 @@ struct Instruction {
     // Optional index into constant table (for strings later)
     int32_t argIndex = -1;
 
+    /**
+     * Which module's globals this instruction means, as an index into
+     * `BytecodeProgram.modules`.
+     *
+     * `@name`, `! name` and `var name` reach the globals of the module they are
+     * written in, and two modules may each have their own `score`. The index is
+     * resolved when the instruction is emitted, from the token's module, so the
+     * VM never has to know what a module name is.
+     *
+     * -1 means the program's own module, which is what a single-module program
+     * gets.
+     */
+    int32_t argModule = -1;
+
+    /**
+     * Whether a global read names a module this program's own code cannot see.
+     *
+     * `@score` written where `score` belongs to another module is not a mistake:
+     * the name is found in that module's table. The instruction keeps no module
+     * index and is resolved when it runs.
+     */
+    bool resolvedAtRun = false;
+
     Instruction() = default;
     explicit Instruction(OpCode o) : op(o) {}
     Instruction(OpCode o, int32_t a) : op(o), argInt(a) {}
     Instruction(OpCode o, int32_t a, int32_t idx) : op(o), argInt(a), argIndex(idx) {}
+
+    /** The same instruction, in a named module. */
+    static Instruction inModule(Instruction ins, int32_t module) {
+        ins.argModule = module;
+        return ins;
+    }
 
 };
 
@@ -156,6 +186,15 @@ struct BytecodeWord {
     int arity = 0;
     std::size_t entry = 0;   // first instruction of the body
     std::size_t length = 0;  // how many instructions the body spans
+
+    /**
+     * The module the definition sits in, as an index into `BytecodeProgram::modules`.
+     *
+     * A call resolves the bare name to the running module's own definition
+     * first, and only then to a definition from anywhere else, so the body has
+     * to know which module's is which.
+     */
+    int32_t module = 0;
 };
 
 struct BytecodeProgram {
@@ -164,6 +203,35 @@ struct BytecodeProgram {
 
     /** Every word the program defines, in definition order. CALL indexes this. */
     std::vector<BytecodeWord> words;
+
+    /**
+     * Every module the program was built from, in the order they were linked.
+     *
+     * Each has its own globals: an instruction's `argModule` indexes this, and
+     * `modules[0]` is the program's own module, which is where an instruction
+     * with no module index points.
+     */
+    std::vector<std::string> modules;
+
+    /**
+     * Every word by name, across every module.
+     *
+     * A call is compiled as an index into `words` when the word is visible
+     * where it is called. When it is not - a module's own word called from
+     * another module's body, which the interpreter resolves by name at run
+     * time - the VM looks the name up here instead, and fails where the call is
+     * if nothing defines it.
+     */
+    std::unordered_map<std::string, int32_t> namedWords;
+
+    /**
+     * Every definition, by name: one entry per `word` in the program, in
+     * definition order, as indices into `words`.
+     *
+     * A bare name resolves to the running module's own definition first, so a
+     * call needs the whole list rather than one index per name.
+     */
+    std::unordered_map<std::string, std::vector<int32_t>> wordDefinitions;
 
     /**
      * The source tokens the code was compiled from.

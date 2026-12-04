@@ -4,6 +4,7 @@
 
 #include "EzEngine.h"
 
+#include <algorithm>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -54,6 +55,20 @@ namespace {
         return source;
     }
 
+    /**
+     * A module's tokens with its `import` directives spliced in.
+     *
+     * The module's own tokens are already in the order it was written, so this
+     * does not walk a cursor across them. It reads them once, copying each to
+     * the output, and where a directive line starts it drops that line and
+     * recurses into the imported module instead. There is no second cursor and
+     * no line arithmetic to keep in step: a directive is a line to drop, and
+     * the import takes its place.
+     *
+     * Lines are compared rather than token positions because that is all the
+     * loader records, and masking has already blanked the directive's text, so
+     * a line that holds a directive holds nothing else.
+     */
     void appendModuleTokens(const size_t moduleIndex,
                             const EzModuleGraph& graph,
                             const std::vector<std::vector<Token>>& moduleTokens,
@@ -65,26 +80,52 @@ namespace {
 
         const EzModuleNode& module = graph.modules[moduleIndex];
         const std::vector<Token>& tokens = moduleTokens[moduleIndex];
-        size_t tokenIndex = 0;
-
+        // Every directive of this module, in source order, so one pass over the
+        // tokens can meet them all.
+        std::vector<const EzModuleImport*> directives;
+        directives.reserve(module.imports.size());
         for (const auto& import : module.imports) {
-            while (tokenIndex < tokens.size() && tokens[tokenIndex].line < import.line &&
-                   tokens[tokenIndex].line != module.exportLine) {
-                output.push_back(tokens[tokenIndex++]);
+            directives.push_back(&import);
+        }
+        std::sort(directives.begin(), directives.end(),
+                  [](const EzModuleImport* a, const EzModuleImport* b) {
+                      return a->line < b->line;
+                  });
+
+        // One pass over the module's own tokens. A directive's line is
+        // dropped where it sits and the imported module is spliced in its
+        // place; every other token is copied through in the order it was
+        // written. The cursor only ever moves forward, so nothing can be
+        // emitted twice.
+        std::size_t nextDirective = 0;
+        std::size_t index = 0;
+        while (index < tokens.size()) {
+            const Token& token = tokens[index];
+
+            if (nextDirective < directives.size() &&
+                directives[nextDirective]->line <= token.line) {
+                const EzModuleImport& directive = *directives[nextDirective++];
+
+                while (index < tokens.size() && tokens[index].line == directive.line) {
+                    ++index;
+                }
+
+                appendModuleTokens(directive.moduleIndex, graph, moduleTokens, emitted, output);
+                continue;
             }
 
-            appendModuleTokens(import.moduleIndex, graph, moduleTokens, emitted, output);
-
-            while (tokenIndex < tokens.size() && tokens[tokenIndex].line <= import.line) {
-                ++tokenIndex;
+            if (token.line != module.exportLine) {
+                output.push_back(token);
             }
+            ++index;
         }
 
-        while (tokenIndex < tokens.size()) {
-            if (tokens[tokenIndex].line != module.exportLine) {
-                output.push_back(tokens[tokenIndex]);
-            }
-            ++tokenIndex;
+        // A directive can sit below every token the module has - the module's
+        // code ends and the import follows. It still has to be spliced in, or
+        // its words never reach the program.
+        for (; nextDirective < directives.size(); ++nextDirective) {
+            appendModuleTokens(directives[nextDirective]->moduleIndex, graph, moduleTokens, emitted,
+                               output);
         }
     }
 }
