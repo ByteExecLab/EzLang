@@ -1194,7 +1194,10 @@ void Interpreter::executeWhile() {
     m_controlSignal = ControlSignal::None;
 
     while (true) {
-        // Evaluate condition
+        // Evaluate condition. A condition that leaves nothing behind is a
+        // mistake, not an empty stack to read: say so, rather than blame the
+        // loop, which is what a reader would otherwise go looking in.
+        const std::size_t before = m_stack.size();
         ControlSignal condSig = executeBlock(conditionTokens);
         if (condSig == ControlSignal::Return) {
             // RETURN inside condition is weird, but we propagate
@@ -1205,7 +1208,7 @@ void Interpreter::executeWhile() {
             throw std::runtime_error("[ERROR]: 'break' or 'continue' used inside WHILE condition");
         }
 
-        if (m_stack.empty()) {
+        if (m_stack.size() == before) {
             throw std::runtime_error("[ERROR]: WHILE condition stack underflow");
         }
 
