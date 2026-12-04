@@ -204,8 +204,8 @@ Built-in collection words:
 | --- | --- | --- |
 | `array-len` | `( table -- int )` | counts integer-keyed entries |
 | `array-get` | `( table index -- value )` | errors when out of range |
-| `array-set` | `( table index value -- table )` | index must already exist |
-| `array-push` | `( table value -- table )` | appends at the next integer key |
+| `array-set` | `( table index value -- table )` | `table` first, then `index`, then `value`; index must already exist |
+| `array-push` | `( table value -- table )` | `table` first, then `value`; appends at the next integer key |
 | `array-pop` | `( table -- value )` | removes and returns the last element |
 | `array-del` | `( table index -- table )` | idempotent |
 | `table-len` | `( table -- int )` | counts all entries |
@@ -222,7 +222,7 @@ Example:
 
 ```ezlang
 [ 10 20 ]
-dup 30 array-push
+dup 30 array-push drop   ; the array itself is left on top
 dup array-len print      ; 3
 dup array-pop print      ; 30
 drop
