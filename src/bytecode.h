@@ -51,6 +51,15 @@ enum class OpCode {
     // time, but keeps the arity check and the name in one place.
     WORD_DEF,
 
+    /**
+     * A call to a word the host registered, e.g. `sys-write-line`.
+     *
+     * The name travels in the constant table: the VM looks it up in the
+     * interpreter's registry when it runs, so a native added after compiling
+     * is still found and one that is missing fails where it is called.
+     */
+    NATIVE_CALL,
+
     // A loop's condition test: the same as JUMP_IF_FALSE, but a failure to find
     // a condition names the loop, as the interpreter's message does.
     JUMP_IF_FALSE_WHILE,
@@ -160,6 +169,7 @@ inline const char* toString(OpCode op) {
         case OpCode::PRINT:         return "PRINT";
         case OpCode::JUMP:          return "JUMP";
         case OpCode::JUMP_IF_FALSE: return "JUMP_IF_FALSE";
+        case OpCode::NATIVE_CALL:   return "NATIVE_CALL";
         case OpCode::JUMP_IF_FALSE_WHILE: return "JUMP_IF_FALSE_WHILE";
         case OpCode::CALL:          return "CALL";
         case OpCode::RET:           return "RET";

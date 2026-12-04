@@ -224,7 +224,7 @@ namespace {
 
             {"module_environments.ez", "behaviour"},
 
-            {"string_escapes.ez", "behaviour"},
+
             {"table_basic.ez", "compile"},
             {"table_helpers.ez", "compile"},
             {"table_reference.ez", "compile"},
@@ -498,6 +498,63 @@ namespace {
     }
 
     /**
+     * A native word runs on the VM, with its arguments and its result.
+     *
+     * The VM has no word table of its own: it hands the call to the
+     * interpreter that owns the natives, moving the stack across. These are
+     * the cases that would catch the handover going wrong: an argument taken,
+     * a value left behind, and a name nothing registered.
+     */
+    void bothEnginesCallTheSameNatives() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"a native takes an argument",
+             "\"one\" sys-write-line\n"
+             "\"two\" sys-write-line\n",
+             "one\ntwo\n"},
+            {"values on the stack survive a native",
+             "42 7\n"
+             "\"text\" sys-write-line\n"
+             "+ print\n",
+             "text\n49\n"},
+            // The condition is `dup 0 >`, not a value left on the stack: a
+            // `while` compares whatever the condition leaves, and a bare value
+            // followed by the loop reads the value below it.
+            {"a native inside a word inside a loop",
+             "word shout 1\n"
+             "    dup 0 > while dup 0 > do\n"
+             "        dup sys-write-line\n"
+             "        1 -\n"
+             "    end\n"
+             "    drop\n"
+             "end\n"
+             "3 shout\n",
+             "1\n"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(interpreted.ok, testCase.name + ": the interpreter should run this: " +
+                                      interpreted.phase + " " + interpreted.message);
+            check(vm.ok, testCase.name + ": the VM should run this: " +
+                             vm.phase + " " + vm.message);
+            check(interpreted.output == testCase.expected,
+                  testCase.name + ": the interpreter's output should be '" + testCase.expected +
+                      "', was '" + interpreted.output + "'");
+            check(vm.output == testCase.expected,
+                  testCase.name + ": the VM's output should be '" + testCase.expected +
+                      "', was '" + vm.output + "'");
+        }
+    }
+
+    /**
      * A gap is recorded for the right reason.
      *
      * A script listed as a compile gap must fail on the VM at compile time: if
@@ -540,6 +597,7 @@ int main() {
     bothEnginesRefuseTheSameVariableMistakes();
     bothEnginesRefuseTheSameControlFlowMistakes();
     bothEnginesReturnTheSameWay();
+    bothEnginesCallTheSameNatives();
     everyRecordedGapStillFailsTheWayItIsRecorded();
 
     std::cout << (failures == 0 ? "  ok   " : "  FAIL ") << (checks - failures) << "/" << checks

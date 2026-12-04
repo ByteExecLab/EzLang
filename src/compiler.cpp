@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 
 namespace {
@@ -35,6 +36,7 @@ namespace {
                      const std::vector<Token>& tokens,
                      std::unordered_map<std::string, int32_t>& nameConstants,
                      const std::unordered_map<std::string, int32_t>& words,
+                     const std::unordered_set<std::string>& natives,
                      std::vector<LoopPatch>& loops,
                      int wordDepth);
 
@@ -184,7 +186,8 @@ namespace {
     }
 }
 
-BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens) {
+BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
+                                            const std::vector<std::string> &nativeNames) {
     BytecodeProgram program;
     std::unordered_map<std::string, int32_t> nameConstants;
 
@@ -203,8 +206,12 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens) {
         program.words.push_back(BytecodeWord{.name = name});
     }
 
+    // A bare name that is neither a word the program defines nor a native is a
+    // local read, which is why the compiler has to be told about the natives.
+    std::unordered_set<std::string> natives(nativeNames.begin(), nativeNames.end());
+
     std::vector<LoopPatch> loops;
-    compileInto(program, tokens, nameConstants, words, loops, 0);
+    compileInto(program, tokens, nameConstants, words, natives, loops, 0);
 
     // The trailing halt belongs to no token.
     program.code.emplace_back(OpCode::HLT);
@@ -218,6 +225,7 @@ namespace {
                      const std::vector<Token>& tokens,
                      std::unordered_map<std::string, int32_t>& nameConstants,
                      const std::unordered_map<std::string, int32_t>& words,
+                     const std::unordered_set<std::string>& natives,
                      std::vector<LoopPatch>& loops,
                      int wordDepth) {
         // Each instruction remembers which token produced it, so the VM can
@@ -392,7 +400,7 @@ namespace {
                 const std::vector<Token> ifBranch(
                     tokens.begin() + static_cast<long>(tokenIndex + 1),
                     tokens.begin() + static_cast<long>(branches.ifEnd));
-                compileInto(program, ifBranch, nameConstants, words, loops, wordDepth);
+                compileInto(program, ifBranch, nameConstants, words, natives, loops, wordDepth);
                 for (std::size_t i = falseJump + 1; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += tokenIndex + 1;
                 }
@@ -409,7 +417,7 @@ namespace {
                     tokens.begin() + static_cast<long>(elseStart),
                     tokens.begin() + static_cast<long>(branches.endToken));
                 const std::size_t firstInstruction = program.code.size();
-                compileInto(program, elseBranch, nameConstants, words, loops, wordDepth);
+                compileInto(program, elseBranch, nameConstants, words, natives, loops, wordDepth);
                 for (std::size_t i = firstInstruction; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += elseStart;
                 }
@@ -437,7 +445,7 @@ namespace {
                 const std::vector<Token> condition(
                     tokens.begin() + static_cast<long>(tokenIndex + 1),
                     tokens.begin() + static_cast<long>(loop.doToken));
-                compileInto(program, condition, nameConstants, words, loops, wordDepth);
+                compileInto(program, condition, nameConstants, words, natives, loops, wordDepth);
                 for (std::size_t i = conditionStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += tokenIndex + 1;
                 }
@@ -456,7 +464,7 @@ namespace {
                 const std::vector<Token> body(
                     tokens.begin() + static_cast<long>(loop.doToken + 1),
                     tokens.begin() + static_cast<long>(loop.endToken));
-                compileInto(program, body, nameConstants, words, loops, wordDepth);
+                compileInto(program, body, nameConstants, words, natives, loops, wordDepth);
                 for (std::size_t i = bodyStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += loop.doToken + 1;
                 }
@@ -541,7 +549,7 @@ namespace {
                                                     tokens.begin() + static_cast<long>(end));
                 const std::size_t firstInstruction = program.code.size();
                 std::vector<LoopPatch> wordLoops; // a body starts outside any loop
-                compileInto(program, bodyTokens, nameConstants, words, wordLoops, wordDepth + 1);
+                compileInto(program, bodyTokens, nameConstants, words, natives, wordLoops, wordDepth + 1);
 
                 // Every body ends with a return, so a call can never fall out of
                 // the end of its own body into the code that follows.
@@ -632,6 +640,13 @@ namespace {
                 const auto& name = std::get<std::string>(token.value);
                 if (const auto word = words.find(name); word != words.end()) {
                     emit(Instruction(OpCode::CALL, word->second), tokenIndex);
+                    break;
+                }
+                // A native is a call too: the VM resolves the name against the
+                // host's registry when it runs, so it can report a missing one
+                // where it is called rather than where it was compiled.
+                if (natives.contains(name)) {
+                    emit(Instruction(OpCode::NATIVE_CALL, 0, nameConstant(name)), tokenIndex);
                     break;
                 }
                 emit(Instruction(OpCode::LOCAL_GET, 0, nameConstant(name)), tokenIndex);

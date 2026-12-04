@@ -10,9 +10,20 @@
 #include "Stack.h"
 #include "Utils.h"
 
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+class Interpreter;
+
+/**
+ * What a word's body asked the engine to do next.
+ *
+ * Declared here because the VM's native hook returns it; the definition lives
+ * with the interpreter, which is the only thing that acts on it.
+ */
+enum class ControlSignal;
 
 class VM {
 public:
@@ -20,6 +31,20 @@ public:
                 EzHostIo hostIo = {},
                 std::string moduleName = "<memory>")
     : m_program(std::move(program)), m_hostIo(std::move(hostIo)), m_moduleName(std::move(moduleName)) {}
+
+    /**
+     * How a native word is reached.
+     *
+     * The VM does not own the natives: they belong to the interpreter the host
+     * set up, and their bodies run against it. A host passes this in so a
+     * script using `sys-write-line` or a table helper runs on either engine.
+     */
+    using NativeLookup = std::function<ControlSignal(Interpreter&, const std::string&)>;
+
+    void setNativeLookup(NativeLookup lookup) { m_nativeLookup = std::move(lookup); }
+
+    /** The interpreter a native runs against. Unused when there are no natives. */
+    void setNativeHost(Interpreter& host) { m_nativeHost = &host; }
 
     // Runs until HALT or end of code.
     //
@@ -89,6 +114,9 @@ private:
      * the interpreter names them differently, so the VM's two tests do too.
      */
     bool m_inWhileCondition = false;
+
+    NativeLookup m_nativeLookup;
+    Interpreter* m_nativeHost = nullptr;
 
     BytecodeProgram m_program;
     Stack m_stack;

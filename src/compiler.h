@@ -9,7 +9,16 @@
 
 class compiler {
 public:
-    static BytecodeProgram compileToBytecode(const std::vector<Token>& tokens);
+    /**
+     * Compiles a program to bytecode.
+     *
+     * `nativeNames` is every word the host registered. The compiler needs it
+     * because a bare name could be a word the program defines, a native, or a
+     * local, and only the first two are calls. Empty by default, which is right
+     * for a program that uses no natives.
+     */
+    static BytecodeProgram compileToBytecode(const std::vector<Token>& tokens,
+                                             const std::vector<std::string>& nativeNames = {});
 };
 
 

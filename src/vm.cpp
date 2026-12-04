@@ -3,6 +3,7 @@
 //
 #include "EzError.h"
 #include "vm.h"
+#include "Interpreter.h"
 
 #include <iostream>
 #include <variant>
@@ -173,6 +174,58 @@ void VM::run() {
                 catch (const std::exception& e) {
                     throw fail(e.what());
                 }
+                advanceIP();
+                break;
+            }
+            // --------------------- Natives -----------------------
+            //
+            // A native's body runs against the interpreter the host set up, so
+            // its stack is that interpreter's. What is on the VM's stack when
+            // the call is made is moved over, and the result moved back, which
+            // keeps a native's arguments and return values where both engines
+            // expect them.
+            case OpCode::NATIVE_CALL: {
+                const std::string& name = nameAt(ins, "NATIVE_CALL");
+
+                if (!m_nativeLookup || m_nativeHost == nullptr) {
+                    throw fail("[VM]: No native words are available to the VM, so '" + name +
+                               "' cannot be called");
+                }
+
+                // Everything the program has pushed so far belongs to the
+                // native, in order: the bottom of the VM's stack is the
+                // interpreter's bottom too.
+                const std::size_t before = m_nativeHost->stack().size();
+                std::vector<StackValue> carried;
+                carried.reserve(m_stack.size());
+                while (!m_stack.empty()) {
+                    carried.push_back(m_stack.pop());
+                }
+                for (auto it = carried.rbegin(); it != carried.rend(); ++it) {
+                    m_nativeHost->stack().push(*it);
+                }
+
+                try {
+                    m_nativeLookup(*m_nativeHost, name);
+                } catch (const EzException&) {
+                    throw;
+                } catch (const std::exception& e) {
+                    throw fail(e.what());
+                }
+
+                // The interpreter's stack is the VM's again: whatever the
+                // native left there is what the program sees next. Taking the
+                // whole stack and putting it back in order keeps the values the
+                // native did not touch, and any it pushed, in place.
+                std::vector<StackValue> left;
+                while (!m_nativeHost->stack().empty()) {
+                    left.push_back(m_nativeHost->stack().pop());
+                }
+                m_stack.clear();
+                for (auto it = left.rbegin(); it != left.rend(); ++it) {
+                    m_stack.push(*it);
+                }
+
                 advanceIP();
                 break;
             }

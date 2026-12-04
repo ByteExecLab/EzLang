@@ -2366,6 +2366,29 @@ ControlSignal Interpreter::invokeUserWord(const std::string& name, const WordDef
     }
 }
 
+std::vector<std::string> Interpreter::nativeWordNames() const {
+    std::vector<std::string> names;
+    names.reserve(m_nativeWords.size());
+    for (const auto& [name, def] : m_nativeWords) {
+        names.push_back(name);
+    }
+    // Sorted so a compiled program's list does not depend on hash order.
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+void Interpreter::invokeNativeWordByName(const std::string& name) {
+    const auto it = m_nativeWords.find(name);
+    if (it == m_nativeWords.end()) {
+        throw std::runtime_error("[ERROR]: Unknown word '" + name + "'");
+    }
+
+    // The frame records the word, as a call from a script would, so a host
+    // reading the trace sees a native where it was called.
+    const CallScope callScope(*this, name, locationAt(m_pos));
+    invokeNativeWord(name, it->second);
+}
+
 ControlSignal Interpreter::invokeNativeWord(const std::string& name, NativeWord& def) {
     if (def.arity > 0 && static_cast<int>(m_stack.size()) < def.arity) {
         throw std::runtime_error(

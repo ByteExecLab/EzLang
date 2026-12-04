@@ -222,8 +222,21 @@ void EzEngine::runVm(const EzCompiledProgram& program) const {
 
 void EzEngine::runVm(const EzCompiledProgram& program, EzHostIo hostIo) const {
     try {
-        auto bytecode = compiler::compileToBytecode(program.tokens);
+        // The natives belong to the interpreter, so the VM is given one to run
+        // them against. It is built the same way a run would build it, and
+        // never has a script of its own: it exists only to hold the natives and
+        // the stack a native reads and writes.
+        EzRuntime runtime = createRuntime(program, EzRuntimeLimits{}, hostIo);
+
+        auto bytecode = compiler::compileToBytecode(program.tokens,
+                                                    runtime.rawInterpreter().nativeWordNames());
+
         VM vm(std::move(bytecode), std::move(hostIo), program.moduleName);
+        vm.setNativeHost(runtime.rawInterpreter());
+        vm.setNativeLookup([](Interpreter& host, const std::string& name) {
+            host.invokeNativeWordByName(name);
+            return ControlSignal::None;
+        });
         vm.run();
     } catch (const EzException&) {
         throw;

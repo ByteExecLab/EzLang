@@ -247,6 +247,19 @@ public:
      *
      */
     void registerNativeWord(const std::string& name, int arity, std::function<ControlSignal(Interpreter&)> fn);
+
+    /**
+     * Calls a native word by name, the way a bare name in a script would.
+     *
+     * The VM has no word table of its own: it asks the interpreter that owns
+     * the natives to make the call, so a native runs against the stack and the
+     * setup the host gave it. Throws when no such native is registered, which
+     * is what a script calling an unknown word gets.
+     */
+    void invokeNativeWordByName(const std::string& name);
+
+    /** The names of every native registered with this interpreter. */
+    [[nodiscard]] std::vector<std::string> nativeWordNames() const;
     void registerHostFunction(const std::string& name, int arity, EzHostFunction fn);
 
     Stack& stack();
