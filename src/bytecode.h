@@ -19,6 +19,7 @@ enum class OpCode {
     PUSH_FLOAT,
     PUSH_STRING,
     PUSH_BOOL,
+    PUSH_NIL,
 
     // Arithmetic
     ADD,
@@ -28,7 +29,7 @@ enum class OpCode {
     MOD,
 
     // Stack shuffling, spelled the same as the interpreter's words.
-    DUP, SWAP, DROP, OVER, TUCK, NIP,
+    DUP, SWAP, DROP, OVER, TUCK, NIP, AND, OR, NOT, ZERO_CHECK,
 
     // Print
     PRINT,
@@ -256,6 +257,7 @@ inline const char* toString(OpCode op) {
         case OpCode::PUSH_FLOAT:    return "PUSH_FLOAT";
         case OpCode::PUSH_STRING:   return "PUSH_STRING";
         case OpCode::PUSH_BOOL:     return "PUSH_BOOL";
+        case OpCode::PUSH_NIL:      return "PUSH_NIL";
         case OpCode::ADD:           return "ADD";
         case OpCode::SUB:           return "SUB";
         case OpCode::MUL:           return "MUL";
@@ -273,6 +275,10 @@ inline const char* toString(OpCode op) {
         case OpCode::OVER:          return "OVER";
         case OpCode::TUCK:          return "TUCK";
         case OpCode::NIP:           return "NIP";
+        case OpCode::AND:           return "AND";
+        case OpCode::OR:            return "OR";
+        case OpCode::NOT:           return "NOT";
+        case OpCode::ZERO_CHECK:    return "ZERO_CHECK";
         case OpCode::PRINT:         return "PRINT";
         case OpCode::JUMP:          return "JUMP";
         case OpCode::JUMP_IF_FALSE: return "JUMP_IF_FALSE";

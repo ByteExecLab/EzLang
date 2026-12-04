@@ -178,7 +178,17 @@ void VM::run() {
                 break;
             }
             case OpCode::PUSH_BOOL: {
-                m_stack.push(ins.argInt != 0);
+                const auto idx = ins.argIndex;
+                if (idx < 0 || static_cast<std::size_t>(idx) >= m_program.constants.size()) {
+                    throw fail("[VM]: Invalid constant index for PUSH_BOOL");
+                }
+
+                m_stack.push(m_program.constants[static_cast<std::size_t>(idx)]);
+                advanceIP();
+                break;
+            }
+            case OpCode::PUSH_NIL: {
+                m_stack.push(StackValue{});
                 advanceIP();
                 break;
             }
@@ -227,6 +237,42 @@ void VM::run() {
                 catch (const std::exception& e) {
                     throw fail(e.what());
                 }
+                advanceIP();
+                break;
+            }
+            // Truthiness is the interpreter's isTruly, so both engines agree on
+            // what counts as true.
+            case OpCode::AND:
+            case OpCode::OR: {
+                if (m_stack.size() < 2) {
+                    throw fail(ins.op == OpCode::AND ? "[VM]: Stack underflow for AND"
+                                                     : "[VM]: Stack underflow for OR");
+                }
+                const bool b = isTruly(m_stack.pop());
+                const bool a = isTruly(m_stack.pop());
+                const bool result = ins.op == OpCode::AND ? (a && b) : (a || b);
+                m_stack.push(result ? StackValue(1) : StackValue(0));
+                advanceIP();
+                break;
+            }
+            case OpCode::NOT: {
+                if (m_stack.empty()) {
+                    throw fail("[VM]: Stack underflow for NOT");
+                }
+                const bool a = isTruly(m_stack.pop());
+                m_stack.push(!a ? StackValue(1) : StackValue(0));
+                advanceIP();
+                break;
+            }
+            // `?` pushes 1 when the value it consumes is zero-like, 0 otherwise
+            // - the interpreter's isTruly, so both engines agree on what counts
+            // as zero.
+            case OpCode::ZERO_CHECK: {
+                if (m_stack.empty()) {
+                    throw fail("[VM]: Stack underflow for zero-check");
+                }
+                const StackValue v = m_stack.pop();
+                m_stack.push(!isTruly(v) ? StackValue(1) : StackValue(0));
                 advanceIP();
                 break;
             }

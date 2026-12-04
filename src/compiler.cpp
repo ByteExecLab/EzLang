@@ -445,8 +445,20 @@ namespace {
                 break;
             }
             case TokenType::BOOL_LITERAL: {
-                int v = std::get<bool>(token.value);
-                emit(Instruction(OpCode::PUSH_BOOL, v), tokenIndex);
+                // The value rides in the constant slot, not the offset slot:
+                // `false` there reads as "no argument" and the VM would push
+                // the wrong thing.
+                // A `true`/`false` token carries its value as an int: the
+                // tokenizer has no bool overload, so the bool variant is never
+                // the one to read. The token type is what says it is a bool.
+                program.constants.emplace_back(std::get<int>(token.value) != 0);
+                const auto idx = static_cast<int32_t>(program.constants.size() - 1);
+
+                emit(Instruction(OpCode::PUSH_BOOL, 0, idx), tokenIndex);
+                break;
+            }
+            case TokenType::NIL_LITERAL: {
+                emit(Instruction(OpCode::PUSH_NIL, 0), tokenIndex);
                 break;
             }
             case TokenType::STR_LITERAL: {
@@ -533,6 +545,12 @@ namespace {
             case TokenType::OVER: emit(Instruction(OpCode::OVER), tokenIndex); break;
             case TokenType::TUCK: emit(Instruction(OpCode::TUCK), tokenIndex); break;
             case TokenType::NIP:  emit(Instruction(OpCode::NIP), tokenIndex); break;
+            // `?` is the interpreter's zero-check: 1 when the value is
+            // zero-like, 0 otherwise.
+            case TokenType::ZERO_CHECK: emit(Instruction(OpCode::ZERO_CHECK), tokenIndex); break;
+            case TokenType::AND: emit(Instruction(OpCode::AND), tokenIndex); break;
+            case TokenType::OR:  emit(Instruction(OpCode::OR), tokenIndex); break;
+            case TokenType::NOT: emit(Instruction(OpCode::NOT), tokenIndex); break;
             case TokenType::SUB: {
                 emit(Instruction(OpCode::SUB), tokenIndex);
                 break;

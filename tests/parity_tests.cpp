@@ -220,8 +220,6 @@ namespace {
             {"lexical_words.ez", "behaviour"},
 
             {"module_environments.ez", "behaviour"},
-
-
         };
         return gaps;
     }
@@ -235,7 +233,16 @@ namespace {
     std::vector<fs::path> scripts() {
         std::vector<fs::path> found;
 
+        // The build directory can live anywhere - a host's scratch folder, a
+        // CI workspace - so walking up from the working directory is only the
+        // fallback. The source tree this binary was compiled from is the one
+        // place the tests folder is guaranteed to be.
         fs::path dir = fs::current_path();
+#ifdef EZLANG_SOURCE_DIR
+        if (fs::is_directory(fs::path(EZLANG_SOURCE_DIR) / "tests")) {
+            dir = fs::path(EZLANG_SOURCE_DIR);
+        }
+#endif
         for (int up = 0; up < 6; ++up) {
             const fs::path candidate = dir / "tests";
             if (fs::is_directory(candidate)) {

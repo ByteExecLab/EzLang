@@ -121,6 +121,11 @@ if (EZLANG_BUILD_SMOKE_TESTS)
     # so both engines need the same native words registered.
     add_executable(ezlang_parity_tests tests/parity_tests.cpp)
     target_link_libraries(ezlang_parity_tests PRIVATE ezlang_cli)
+    # The scripts it runs live in the source tree, which may be nowhere near
+    # the build directory: tell the test where they are instead of hoping it
+    # can walk up to them.
+    target_compile_definitions(ezlang_parity_tests PRIVATE
+            EZLANG_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
     add_test(NAME ezlang_parity_tests COMMAND ezlang_parity_tests)
 endif ()
