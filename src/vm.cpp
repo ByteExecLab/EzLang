@@ -33,6 +33,57 @@ namespace {
     }
 }
 
+void VM::ensureTableCapacity(const std::size_t current, const std::size_t additional,
+                             const std::string& operation) const {
+    if (additional > m_limits.maxTableEntries ||
+        current > m_limits.maxTableEntries - additional) {
+        throw fail("[ERROR]: " + operation + ": table entry limit exceeded (max " +
+                   std::to_string(m_limits.maxTableEntries) + ")");
+    }
+}
+
+void VM::ensureStringBytes(const std::size_t bytes, const std::string& operation) const {
+    if (bytes > m_limits.maxStringBytes) {
+        throw fail("[ERROR]: " + operation + ": string size limit exceeded (max " +
+                   std::to_string(m_limits.maxStringBytes) + " bytes)");
+    }
+}
+
+void VM::chargeAllocation(const std::size_t units, const std::string& operation) {
+    // The native words belong to the interpreter, and they charge their own
+    // allocations there. One budget has to cover both engines, or a script
+    // could spend the whole budget in table helpers and then spend it again in
+    // VM literals. When there is a host, its counter is the one that counts.
+    if (m_nativeHost != nullptr) {
+        try {
+            m_nativeHost->chargeAllocation(units, operation);
+        } catch (const std::exception& e) {
+            throw fail(e.what());
+        }
+        return;
+    }
+
+    if (units > m_limits.maxAllocationBudget ||
+        m_allocationUsed > m_limits.maxAllocationBudget - units) {
+        throw fail("[ERROR]: " + operation + ": allocation budget exceeded (max " +
+                   std::to_string(m_limits.maxAllocationBudget) + " units)");
+    }
+    m_allocationUsed += units;
+}
+
+void VM::checkRuntime() {
+    // The interpreter's order: count the instruction, then compare, then ask
+    // the host whether execution should stop. A budget of zero therefore
+    // rejects the first instruction on both engines.
+    ++m_instructionCount;
+    if (m_instructionCount > m_limits.instructionBudget) {
+        throw fail("[ERROR]: Instruction budget exceeded");
+    }
+    if (m_limits.cancelRequested && m_limits.cancelRequested()) {
+        throw fail("[ERROR]: Execution cancelled by host");
+    }
+}
+
 std::unordered_map<std::string, StackValue>& VM::globalsFor(const Instruction& ins) {
     // A program that never named a module still needs one table to use.
     if (m_moduleGlobals.empty()) {
@@ -155,10 +206,77 @@ StackValue* VM::findWritableLocal(const std::string& name) {
     return nullptr;
 }
 
+bool VM::isImportAllowed(const EzModuleLink& link, const std::string& name) const {
+    return link.importAll || std::find(link.importedNames.begin(), link.importedNames.end(), name) !=
+                             link.importedNames.end();
+}
+
+bool VM::isExported(const std::size_t module, const std::string& name) const {
+    if (module >= m_program.modules.size()) {
+        return false;
+    }
+    const std::string& moduleName = m_program.modules[module];
+    for (const auto& exported : m_program.moduleExports) {
+        if (exported.moduleName == moduleName) {
+            return std::find(exported.names.begin(), exported.names.end(), name) != exported.names.end();
+        }
+    }
+    return true;
+}
+
+void VM::collectVisibleGlobals(const std::size_t from, const std::string& name,
+                               std::unordered_set<std::size_t>& visited,
+                               std::vector<const StackValue*>& found) const {
+    for (const auto& link : m_program.moduleImports) {
+        if (link.fromModule != m_program.modules[from] || !isImportAllowed(link, name)) {
+            continue;
+        }
+        const auto target = std::find(m_program.modules.begin(), m_program.modules.end(), link.toModule);
+        if (target == m_program.modules.end()) {
+            continue;
+        }
+        const std::size_t to = static_cast<std::size_t>(target - m_program.modules.begin());
+        if (visited.contains(to) || !isExported(to, name)) {
+            continue;
+        }
+        auto branchVisited = visited;
+        branchVisited.insert(to);
+        if (const auto it = m_moduleGlobals[to].find(name); it != m_moduleGlobals[to].end()) {
+            if (std::find(found.begin(), found.end(), &it->second) == found.end()) {
+                found.push_back(&it->second);
+            }
+            continue;
+        }
+        if (link.importAll) {
+            collectVisibleGlobals(to, name, branchVisited, found);
+        }
+    }
+}
+
+const StackValue* VM::findVisibleGlobal(const std::size_t from, const std::string& name) const {
+    if (from < m_moduleGlobals.size()) {
+        if (const auto it = m_moduleGlobals[from].find(name); it != m_moduleGlobals[from].end()) {
+            return &it->second;
+        }
+    }
+    if (from >= m_program.modules.size()) {
+        return nullptr;
+    }
+    std::unordered_set<std::size_t> visited{from};
+    std::vector<const StackValue*> found;
+    collectVisibleGlobals(from, name, visited, found);
+    if (found.size() > 1) {
+        throw std::runtime_error("[INTERPRETER][ERROR]: Ambiguous import of '" + name +
+                                 "' in module '" + m_program.modules[from] + "'");
+    }
+    return found.empty() ? nullptr : found.front();
+}
+
 void VM::run() {
     const auto& code = m_program.code;
 
     while (m_ip < code.size()) {
+        checkRuntime();
 
         switch (const Instruction& ins = code[m_ip]; ins.op) {
             case OpCode::PUSH_INT: {
@@ -199,6 +317,9 @@ void VM::run() {
                 }
 
                 const StackValue& v = m_program.constants[static_cast<std::size_t>(idx)];
+                if (const auto* text = std::get_if<std::string>(&v)) {
+                    ensureStringBytes(text->size(), "string value");
+                }
                 m_stack.push(v);
                 advanceIP();
                 break;
@@ -318,6 +439,8 @@ void VM::run() {
                 }
 
                 const std::size_t count = m_stack.size() - start;
+                ensureTableCapacity(0, count, "array literal");
+                chargeAllocation(count, "array literal");
                 std::vector<StackValue> elements;
                 elements.reserve(count);
                 for (std::size_t i = 0; i < count; ++i) {
@@ -350,6 +473,8 @@ void VM::run() {
                 if (count % 2 != 0) {
                     throw fail("[ERROR]: Struct literal expects key/value pairs (even number of stack items)");
                 }
+                ensureTableCapacity(0, count / 2, "struct literal");
+                chargeAllocation(count / 2, "struct literal");
 
                 EzTable object;
                 for (std::size_t i = 0; i < count / 2; ++i) {
@@ -418,6 +543,10 @@ void VM::run() {
                 const int index = std::get<int>(indexValue);
 
                 EzTable& array = expectTableFor(arrayValue, "[ERROR]: array-set expects table under index/value");
+                if (!array.entries.contains(EzTableKey{index})) {
+                    ensureTableCapacity(array.entries.size(), 1, "array-set");
+                    chargeAllocation(1, "array-set");
+                }
                 array.entries[EzTableKey{index}] = std::make_shared<StackValue>(value);
 
                 // array-set leaves the table it changed, as the interpreter does.
@@ -449,6 +578,22 @@ void VM::run() {
                 break;
             }
 
+            case OpCode::STRUCT_ACCESS: {
+                if (m_stack.size() < 2) {
+                    throw fail("[ERROR]: '.' requires struct and key on stack");
+                }
+                const StackValue keyValue = m_stack.pop();
+                const StackValue objectValue = m_stack.pop();
+                if (!std::holds_alternative<std::string>(keyValue)) {
+                    throw fail("[ERROR]: '.' expects string key on top");
+                }
+                const EzTable& object = expectTableFor(objectValue, "[ERROR]: '.' expects table under key");
+                const auto it = object.entries.find(EzTableKey{std::get<std::string>(keyValue)});
+                m_stack.push(it == object.entries.end() ? StackValue{std::monostate{}} : *it->second);
+                advanceIP();
+                break;
+            }
+
             case OpCode::STRUCT_SET: {
                 if (m_stack.size() < 3) {
                     throw fail("[ERROR]: struct-set requires struct, key, value");
@@ -461,6 +606,10 @@ void VM::run() {
                     throw fail("[ERROR]: struct-set expects string key");
                 }
                 EzTable& object = expectTableFor(objectValue, "[ERROR]: struct-set expects table under key/value");
+                if (!object.entries.contains(EzTableKey{std::get<std::string>(keyValue)})) {
+                    ensureTableCapacity(object.entries.size(), 1, "struct-set");
+                    chargeAllocation(1, "struct-set");
+                }
                 object.entries[EzTableKey{std::get<std::string>(keyValue)}] =
                     std::make_shared<StackValue>(value);
 
@@ -573,11 +722,22 @@ void VM::run() {
             }
             // -------------------- Maths -------------------------
             case OpCode::ADD: {
-                // TODO: Implement strings
                 const StackValue r_value = m_stack.pop(); // TOP
                 const StackValue l_value = m_stack.pop(); // Below TOP
 
-                if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
+                if (std::holds_alternative<std::string>(l_value) &&
+                    std::holds_alternative<std::string>(r_value)) {
+                    const auto& left = std::get<std::string>(l_value);
+                    const auto& right = std::get<std::string>(r_value);
+                    if (left.size() > m_limits.maxStringBytes ||
+                        right.size() > m_limits.maxStringBytes - left.size()) {
+                        throw fail("[ERROR]: +: string size limit exceeded (max " +
+                                   std::to_string(m_limits.maxStringBytes) + " bytes)");
+                    }
+                    chargeAllocation(left.size() + right.size(), "+");
+                    m_stack.push(left + right);
+                }
+                else if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
                     if (Utils::bothInt(l_value, r_value)) {
                         const int ia = std::get<int>(l_value);
                         const int ib = std::get<int>(r_value);
@@ -753,56 +913,28 @@ void VM::run() {
             // Globals are reachable only through their explicit syntax, so a
             // bare name is never an implicit global read.
             case OpCode::GLOBAL_GET: {
-                const std::size_t previousIp = m_ip;
                 const std::string& name = nameAt(ins, "GLOBAL_GET");
-                // A name this module cannot see is looked for in the modules
-                // that have it, before the module's own table is consulted.
-                if (ins.resolvedAtRun) {
-                    bool found = false;
-                    for (auto& globals : m_moduleGlobals) {
-                        if (const auto it = globals.find(name); it != globals.end()) {
-                            m_stack.push(it->second);
-                            advanceIP();
-                            found = true;
-                            break;
-                        }
-                    }
-                    if (found) {
-                        break;
-                    }
-                    throw fail("[VM]: Undefined variable '" + name + "'");
+                // Inside a call the definition's module is the frame's. The
+                // program's own frame is a frame too, and it is told the root
+                // module when the VM is built; an include can put another
+                // module first, so index 0 is not the root by default. A read
+                // compiled as `resolvedAtRun` carries no index of its own,
+                // which is why the frame has to answer.
+                std::size_t here = 0;
+                if (!m_frames.empty()) {
+                    here = static_cast<std::size_t>(m_frames.back().module);
+                } else if (ins.argModule >= 0) {
+                    here = static_cast<std::size_t>(ins.argModule);
                 }
-
-                auto& globals = globalsFor(ins);
-                if (const auto it = globals.find(name); it != globals.end()) {
-                    m_stack.push(it->second);
-                    advanceIP();
-                    break;
-                }
-
-                // A name this module does not have may be one it imported, or
-                // one its own module declares under a name the compiler could
-                // not tie down. The running module is the frame's, not the
-                // instruction's: a word body is compiled once and called from
-                // every module that reaches it, and `@score` inside it means the
-                // running module's `score` - which is what the interpreter
-                // reads too. So the frame's module is searched first, then the
-                // rest, and only a name nowhere at all is undefined.
-                const std::size_t here = static_cast<std::size_t>(
-                    m_frames.empty() ? 0 : m_frames.back().module);
-                for (std::size_t offset = 0; offset < m_moduleGlobals.size(); ++offset) {
-                    const std::size_t other = (here + offset) % m_moduleGlobals.size();
-                    if (const auto it = m_moduleGlobals[other].find(name);
-                        it != m_moduleGlobals[other].end()) {
-                        m_stack.push(it->second);
+                try {
+                    if (const StackValue* value = findVisibleGlobal(here, name)) {
+                        m_stack.push(*value);
                         advanceIP();
                         break;
                     }
+                } catch (const std::exception& e) {
+                    throw fail(e.what());
                 }
-                if (m_ip != previousIp) {
-                    break;
-                }
-
                 throw fail("[VM]: Undefined variable '" + name + "'");
             }
             case OpCode::GLOBAL_SET: {
@@ -915,7 +1047,12 @@ void VM::run() {
                                std::to_string(m_stack.size()) + " present");
                 }
 
-                if (m_frames.size() > kMaxCallDepth) {
+                // Depth counts calls, not every VM frame: a block has a frame
+                // of its own, and counting those would make a script fail at
+                // the call-depth limit for nesting blocks the interpreter
+                // accepts. The interpreter checks before entering the call,
+                // so an empty body is checked too.
+                if (m_callDepth >= m_limits.maxCallDepth) {
                     throw fail("[ERROR]: Maximum call depth exceeded");
                 }
 
@@ -932,6 +1069,7 @@ void VM::run() {
                 frame.blockBase = m_blockFrameIndex.size();
                 frame.module = word.module;
                 m_frames.push_back(std::move(frame));
+                ++m_callDepth;
 
                 m_ip = word.entry;
                 break;
@@ -954,6 +1092,9 @@ void VM::run() {
                 }
                 const std::size_t returnIp = m_frames.back().returnIp;
                 m_frames.pop_back();
+                if (m_callDepth > 0) {
+                    --m_callDepth;
+                }
                 m_ip = returnIp;
                 break;
             }

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Common.h"
+#include "Loader.h"
 #include "Tokenizer.h"
 
 // Low-level instructions the VM understands
@@ -100,6 +101,7 @@ enum class OpCode {
     ARRAY_SET,
     STRUCT_GET,
     STRUCT_SET,
+    STRUCT_ACCESS,
 
     // A loop's condition test: the same as JUMP_IF_FALSE, but a failure to find
     // a condition names the loop, as the interpreter's message does.
@@ -188,6 +190,9 @@ struct BytecodeWord {
     std::size_t entry = 0;   // first instruction of the body
     std::size_t length = 0;  // how many instructions the body spans
 
+    /** Zero for a module word; nonzero for a lexical definition in a call. */
+    int nestingDepth = 0;
+
     /**
      * The module the definition sits in, as an index into `BytecodeProgram::modules`.
      *
@@ -233,6 +238,13 @@ struct BytecodeProgram {
      * call needs the whole list rather than one index per name.
      */
     std::unordered_map<std::string, std::vector<int32_t>> wordDefinitions;
+
+    /** Visibility rules shared with the interpreter's module graph. */
+    std::vector<EzModuleLink> moduleImports;
+    std::vector<EzModuleExport> moduleExports;
+
+    /** Whether a definition is nested and therefore visible only to its call. */
+    std::vector<bool> nestedWords;
 
     /**
      * The source tokens the code was compiled from.
@@ -294,6 +306,7 @@ inline const char* toString(OpCode op) {
         case OpCode::ARRAY_SET:     return "ARRAY_SET";
         case OpCode::STRUCT_GET:    return "STRUCT_GET";
         case OpCode::STRUCT_SET:    return "STRUCT_SET";
+        case OpCode::STRUCT_ACCESS: return "STRUCT_ACCESS";
         case OpCode::JUMP_IF_FALSE_WHILE: return "JUMP_IF_FALSE_WHILE";
         case OpCode::CALL:          return "CALL";
         case OpCode::RET:           return "RET";

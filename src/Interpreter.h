@@ -18,6 +18,7 @@
 #include "Tokenizer.h"
 
 class Interpreter;
+class VM;
 
 /**
  * @enum ControlSignal
@@ -222,6 +223,10 @@ struct Frame {
 };
 
 class Interpreter {
+    // The VM runs native words against an interpreter, and shares its
+    // allocation budget so a script cannot spend one budget twice.
+    friend class VM;
+
 public:
     /**
      * Constructs an Interpreter object with a vector of tokens.

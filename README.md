@@ -359,7 +359,12 @@ nothing — which is what an untrusted plugin host wants. See
 - `maxAllocationBudget` bounds aggregate runtime-created table entries and concatenated string bytes per call cycle
 - `cancelRequested` lets the host stop execution cooperatively
 
-Exceeding a limit produces a normal runtime error through `pcallInitialize(...)` or `pcallWord(...)`, so runaway scripts reach a deterministic failure instead of growing without bound.
+The same limits apply on the one-shot VM path: `EzEngine::runVm(...)` accepts
+`EzRuntimeLimits`, enforces them in its dispatch loop, and builds the
+interpreter that runs its native words with the same limits. Exceeding a limit
+produces a normal runtime error through `pcallInitialize(...)`,
+`pcallWord(...)`, or `runVm(...)`, so runaway scripts reach a deterministic
+failure instead of growing without bound.
 
 ### Global and Module Environments
 
@@ -574,7 +579,7 @@ ctest --test-dir build --output-on-failure
 The CTest suite covers three layers:
 
 - `ezlang_embed_smoke` — the embedding surface end to end (modules, include-once, environments)
-- `ezlang_runtime_tests` — `EzRuntime` itself: `pcallInitialize`, `pcallWord`, `pcallWordInModule`, root-module call context, defining-module state, additive imports, ambiguous-import errors, state hygiene after a failed call, and every runtime limit (instruction budget, call depth, stack depth, table entries, string bytes, allocation budget, host cancellation), including a runaway script that must be stopped promptly
+- `ezlang_runtime_tests` - `EzRuntime` itself: `pcallInitialize`, `pcallWord`, `pcallWordInModule`, root-module call context, defining-module state, additive imports, ambiguous-import errors, state hygiene after a failed call, and every runtime limit (instruction budget, call depth, stack depth, table entries, string bytes, allocation budget, host cancellation), including a runaway script that must be stopped promptly. The same limits are checked on the VM path, including call depth across nested calls, native table helpers, and a budget shared between VM literals and those helpers
 - `ezlang_host_io_tests` — the host boundary: a runtime with no sink writes nothing, an installed `EzHostIo` receives PRINT and `sys-write*` output and feeds `sys-read-*`, and the CLI's `parseArgs`/`run` render usage and load errors with the right exit codes
 - `ezlang_error_tests` — the error contract: load, tokenize, parse and runtime failures all arrive as one flat `EzError` (phase, message, module, line, column, snippet, trace), through the throwing entry points, `pcallRun` and `pcallWord` alike, including VM and host-function failures. Runtime errors also carry a word call trace, innermost first, with each caller's own position; the VM reports the token that produced the failing instruction, and a throwing host function is converted inside the call so the trace shows which script word was running
 - `ezlang_embed_basic`, `ezlang_embed_modules`, `ezlang_embed_sandbox`, `ezlang_embed_values` — the runnable examples, which double as smoke tests

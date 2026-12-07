@@ -218,8 +218,6 @@ namespace {
             // registers every definition as module-wide, so `greet` stays the
             // nested one after the call returns.
             {"lexical_words.ez", "behaviour"},
-
-            {"module_environments.ez", "behaviour"},
         };
         return gaps;
     }

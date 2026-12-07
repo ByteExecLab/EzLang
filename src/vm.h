@@ -7,12 +7,15 @@
 #include "bytecode.h"
 #include "EzError.h"
 #include "EzHostIo.h"
+#include "EzRuntimeLimits.h"
 #include "Stack.h"
 #include "Utils.h"
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class Interpreter;
@@ -34,6 +37,18 @@ public:
         // One set of globals per module the program was built from, so an
         // instruction's module index is all the VM needs to tell them apart.
         m_moduleGlobals.resize(m_program.modules.empty() ? 1 : m_program.modules.size());
+
+        // The frame the program's own code runs in. Its module is the root,
+        // which is not necessarily index 0: a program that starts with an
+        // include has that module's tokens first.
+        if (!m_program.modules.empty()) {
+            const auto root = std::find(m_program.modules.begin(), m_program.modules.end(),
+                                        m_moduleName);
+            if (root != m_program.modules.end()) {
+                m_frames.front().module =
+                    static_cast<int32_t>(root - m_program.modules.begin());
+            }
+        }
     }
 
     /**
@@ -49,6 +64,17 @@ public:
 
     /** The interpreter a native runs against. Unused when there are no natives. */
     void setNativeHost(Interpreter& host) { m_nativeHost = &host; }
+
+    void setRuntimeLimits(const EzRuntimeLimits& limits) {
+        m_limits = limits;
+        m_stack.setMaxDepth(limits.maxStackDepth);
+    }
+
+    void ensureTableCapacity(std::size_t current, std::size_t additional,
+                             const std::string& operation) const;
+    void ensureStringBytes(std::size_t bytes, const std::string& operation) const;
+    void chargeAllocation(std::size_t units, const std::string& operation);
+    void checkRuntime();
 
     // Runs until HALT or end of code.
     //
@@ -176,9 +202,25 @@ private:
 
     /** The globals an instruction with this module index reads and writes. */
     [[nodiscard]] std::unordered_map<std::string, StackValue>& globalsFor(const Instruction& ins);
+    [[nodiscard]] const StackValue* findVisibleGlobal(std::size_t from, const std::string& name) const;
+    void collectVisibleGlobals(std::size_t from, const std::string& name,
+                               std::unordered_set<std::size_t>& visited,
+                               std::vector<const StackValue*>& found) const;
+    [[nodiscard]] bool isImportAllowed(const EzModuleLink& link, const std::string& name) const;
+    [[nodiscard]] bool isExported(std::size_t module, const std::string& name) const;
 
-    /** How many calls deep the program may go, matching the interpreter. */
-    static constexpr std::size_t kMaxCallDepth = 256;
+    EzRuntimeLimits m_limits;
+    std::size_t m_instructionCount = 0;
+
+    /**
+     * How many word calls are open. Blocks have their own frames but are not
+     * calls, so they are not counted; the interpreter's limit counts calls
+     * too, and a limit that meant something else on the VM would reject
+     * scripts the interpreter runs.
+     */
+    std::size_t m_callDepth = 0;
+
+    std::size_t m_allocationUsed = 0;
 };
 
 #endif //EZLANG_VM_H

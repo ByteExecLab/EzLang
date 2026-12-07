@@ -12,6 +12,7 @@
 
 #include "EzError.h"
 #include "Utils.h"
+#include "WhileSyntax.h"
 
 namespace {
     EzEnvironmentPtr findEnvironmentWithBinding(const EzEnvironmentPtr& env, const std::string& name) {
@@ -1180,15 +1181,21 @@ void Interpreter::executeIf() {
 }
 
 void Interpreter::executeWhile() {
-    // The body's frame is entered where the `while` is written.
+    const std::size_t whileIndex = m_pos;
     const Token whileOpener = m_tokens[m_pos];
-    consume(TokenType::WHILE, "[ERROR]: Expected WHILE operation");
+    const EzWhileSyntax loop = findWhileSyntax(m_tokens, whileIndex);
+    const std::size_t conditionStart = loop.conditionFirst ? loop.conditionStart : whileIndex + 1;
+    const std::size_t conditionEnd = loop.conditionFirst ? whileIndex : loop.doToken;
+    const std::size_t bodyStart = loop.conditionFirst ? whileIndex + 1 : loop.doToken + 1;
+    const std::size_t bodyEnd = loop.conditionFirst ? loop.doToken : loop.endToken;
 
-    const std::vector<Token> conditionTokens = collectUntil(TokenType::DO);
-    consume(TokenType::DO, "[ERROR]: Expected DO after WHILE condition");
-
-    const std::vector<Token> bodyTokens = collectBlockUntilEnd();
-    // consume(TokenType::END, "[ERROR]: Expected END after WHILE block");
+    std::vector<Token> conditionTokens(
+        m_tokens.begin() + static_cast<std::ptrdiff_t>(conditionStart),
+        m_tokens.begin() + static_cast<std::ptrdiff_t>(conditionEnd));
+    std::vector<Token> bodyTokens(
+        m_tokens.begin() + static_cast<std::ptrdiff_t>(bodyStart),
+        m_tokens.begin() + static_cast<std::ptrdiff_t>(bodyEnd));
+    m_pos = loop.endToken + 1;
 
     // Save outer signal so we don't leak inner loop control outwards
     m_controlSignal = ControlSignal::None;

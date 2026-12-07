@@ -4,6 +4,7 @@
 
 #include "EzError.h"
 #include "compiler.h"
+#include "WhileSyntax.h"
 
 #include <stdexcept>
 #include <string>
@@ -88,7 +89,8 @@ namespace {
                      const std::unordered_set<std::string>& globalsElsewhere,
                      std::vector<LoopPatch>& loops,
                      int wordDepth,
-                     int blockDepth);
+                     int blockDepth,
+                     std::size_t tokenOffset = 0);
 
     /**
      * Finds the index of the `end` that closes the block starting at `from`.
@@ -237,7 +239,9 @@ namespace {
 }
 
 BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
-                                            const std::vector<std::string> &nativeNames) {
+                                            const std::vector<std::string> &nativeNames,
+                                            const std::vector<EzModuleLink>& moduleImports,
+                                            const std::vector<EzModuleExport>& moduleExports) {
     BytecodeProgram program;
     std::unordered_map<std::string, int32_t> nameConstants;
 
@@ -294,6 +298,7 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
             .module = moduleIndex(program, tokens[i].module)
         });
         firstSiteByName.emplace(name, wordSites.size() - 1);
+        program.nestedWords.push_back(false);
 
         if (!words.contains(name)) {
             words.emplace(name, site.index);
@@ -389,6 +394,8 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     program.code.emplace_back(OpCode::HLT);
     program.tokenIndex.push_back(0);
     program.tokens = tokens;
+    program.moduleImports = moduleImports;
+    program.moduleExports = moduleExports;
     return program;
 }
 
@@ -403,7 +410,8 @@ namespace {
                      const std::unordered_set<std::string>& globalsElsewhere,
                      std::vector<LoopPatch>& loops,
                      int wordDepth,
-                     int blockDepth) {
+                     int blockDepth,
+                     const std::size_t tokenOffset) {
         // Each instruction remembers which token produced it, so the VM can
         // report a failure at the source position instead of only an opcode
         // name.
@@ -616,7 +624,7 @@ namespace {
                 const std::size_t ifBodyStart = program.code.size();
                 compileInto(program, ifBranch, nameConstants, words, natives, wordsElsewhere,
                             globalsHere, globalsElsewhere, loops, wordDepth,
-                            blockDepth + 1);
+                            blockDepth + 1, tokenOffset);
                 for (std::size_t i = ifBodyStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += tokenIndex + 1;
                 }
@@ -639,7 +647,7 @@ namespace {
                 const std::size_t firstInstruction = program.code.size();
                 compileInto(program, elseBranch, nameConstants, words, natives, wordsElsewhere,
                             globalsHere, globalsElsewhere, loops, wordDepth,
-                            blockDepth + 1);
+                            blockDepth + 1, tokenOffset);
                 for (std::size_t i = firstInstruction; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += elseStart;
                 }
@@ -669,21 +677,29 @@ namespace {
                 tokenIndex = branches.endToken; // the `endif` is not a statement
                 break;
             }
-            // `cond while ... do ... end`: the condition is compiled once and
-            // tested again each time round, so its first instruction is kept
-            // and the loop jumps back to it.
             case TokenType::WHILE: {
-                const auto loop = findWhileParts(tokens, tokenIndex);
+                const auto loop = findWhileSyntax(tokens, tokenIndex);
+                if (loop.doToken == tokens.size() || loop.endToken == tokens.size()) {
+                    throw std::runtime_error("compileToBytecode: unterminated while loop");
+                }
+                const std::size_t conditionTokenStart =
+                    loop.conditionFirst ? loop.conditionStart : tokenIndex + 1;
+                const std::size_t conditionTokenEnd =
+                    loop.conditionFirst ? tokenIndex : loop.doToken;
+                const std::size_t bodyTokenStart =
+                    loop.conditionFirst ? tokenIndex + 1 : loop.doToken + 1;
+                const std::size_t bodyTokenEnd =
+                    loop.conditionFirst ? loop.doToken : loop.endToken;
 
                 const std::size_t conditionStart = program.code.size();
                 const std::vector<Token> condition(
-                    tokens.begin() + static_cast<long>(tokenIndex + 1),
-                    tokens.begin() + static_cast<long>(loop.doToken));
+                    tokens.begin() + static_cast<long>(conditionTokenStart),
+                    tokens.begin() + static_cast<long>(conditionTokenEnd));
                 compileInto(program, condition, nameConstants, words, natives, wordsElsewhere,
                             globalsHere, globalsElsewhere, loops, wordDepth,
-                            blockDepth);
+                            blockDepth, tokenOffset);
                 for (std::size_t i = conditionStart; i < program.code.size(); ++i) {
-                    program.tokenIndex[i] += tokenIndex + 1;
+                    program.tokenIndex[i] += conditionTokenStart;
                 }
 
                 const std::size_t exitJump = program.code.size();
@@ -705,13 +721,13 @@ namespace {
 
                 const std::size_t bodyStart = program.code.size();
                 const std::vector<Token> body(
-                    tokens.begin() + static_cast<long>(loop.doToken + 1),
-                    tokens.begin() + static_cast<long>(loop.endToken));
+                    tokens.begin() + static_cast<long>(bodyTokenStart),
+                    tokens.begin() + static_cast<long>(bodyTokenEnd));
                 compileInto(program, body, nameConstants, words, natives, wordsElsewhere,
                             globalsHere, globalsElsewhere, loops, wordDepth,
-                            blockDepth + 1);
+                            blockDepth + 1, tokenOffset);
                 for (std::size_t i = bodyStart; i < program.code.size(); ++i) {
-                    program.tokenIndex[i] += loop.doToken + 1;
+                    program.tokenIndex[i] += bodyTokenStart;
                 }
                 loops.pop_back();
 
@@ -792,7 +808,7 @@ namespace {
                 // them apart.
                 int32_t wordIndex = -1;
                 for (const auto& site : wordSites) {
-                    if (site.module != token.module || site.header != tokenIndex) {
+                    if (site.module != token.module || site.header != tokenOffset + tokenIndex) {
                         continue;
                     }
                     wordIndex = site.index;
@@ -807,6 +823,8 @@ namespace {
                     });
                 }
                 program.words[static_cast<std::size_t>(wordIndex)].arity = arity;
+                program.words[static_cast<std::size_t>(wordIndex)].nestingDepth = wordDepth;
+                program.nestedWords[static_cast<std::size_t>(wordIndex)] = wordDepth > 0;
 
                 // Skip the body while walking the program: a definition is not
                 // a statement. Patched once the body's length is known.
@@ -830,7 +848,8 @@ namespace {
                 const std::size_t firstInstruction = program.code.size();
                 std::vector<LoopPatch> wordLoops; // a body starts outside any loop
                 compileInto(program, bodyTokens, nameConstants, words, natives, wordsElsewhere,
-                            globalsHere, globalsElsewhere, wordLoops, wordDepth + 1, 0);
+                            globalsHere, globalsElsewhere, wordLoops, wordDepth + 1, 0,
+                            tokenOffset + tokenIndex + 3);
 
                 // Every body ends with a return, so a call can never fall out of
                 // the end of its own body into the code that follows.
@@ -974,6 +993,10 @@ namespace {
 
             case TokenType::STRUCT_SET:
                 emit(Instruction(OpCode::STRUCT_SET), tokenIndex);
+                break;
+
+            case TokenType::STRUCT_ACCESS:
+                emit(Instruction(OpCode::STRUCT_ACCESS), tokenIndex);
                 break;
 
             case TokenType::IDENTIFIER: {

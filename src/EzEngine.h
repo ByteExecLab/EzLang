@@ -11,10 +11,10 @@
 #include "EzHostIo.h"
 #include "Loader.h"
 #include "Tokenizer.h"
+#include "EzRuntimeLimits.h"
 
 class Interpreter;
 class EzRuntime;
-struct EzRuntimeLimits;
 
 struct EzCompiledProgram {
     std::string moduleName;
@@ -94,6 +94,9 @@ public:
 
     void runVm(const EzCompiledProgram& program) const;
     void runVm(const EzCompiledProgram& program, EzHostIo hostIo) const;
+    void runVm(const EzCompiledProgram& program, const EzRuntimeLimits& limits) const;
+    void runVm(const EzCompiledProgram& program, const EzRuntimeLimits& limits,
+               EzHostIo hostIo) const;
 
 private:
     EzEngineConfig m_config;

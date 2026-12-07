@@ -34,6 +34,7 @@ set(EZLANG_CORE_SOURCES
         src/vm.cpp
         src/vm.h
         # Engine boundary
+        src/EzRuntimeLimits.h
         src/EzEngine.cpp
         src/EzEngine.h
         src/EzRuntime.cpp

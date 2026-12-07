@@ -8,3 +8,8 @@
 common-value print
 left-value print
 right-value print
+
+; A global declared in the root module after an include must still be found:
+; the root is not module 0 once another module has been loaded.
+100 var local-after-include
+@local-after-include print

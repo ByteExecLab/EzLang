@@ -1196,6 +1196,149 @@ end
     }
 
     // ---------------------------------------------------------------------
+    // The VM honours the same limits as the interpreter.
+    // ---------------------------------------------------------------------
+
+    void requireVmLimitFailure(const EzEngine& engine, const EzCompiledProgram& program,
+                               const EzRuntimeLimits& limits, const std::string& fragment,
+                               const std::string& context) {
+        try {
+            engine.runVm(program, limits);
+        } catch (const EzException& e) {
+            require(e.error().phase == EzErrorPhase::Runtime,
+                    context + ": expected a Runtime error");
+            require(e.error().message.find(fragment) != std::string::npos,
+                    context + ": expected message containing '" + fragment + "', got '" +
+                    e.error().message + "'");
+            return;
+        }
+
+        throw std::runtime_error(context + ": the VM should have failed");
+    }
+
+    void vmHonoursInstructionBudget() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word spin 0
+    while 1 do
+    end
+end
+spin
+)", "vm_limits_instructions.ez");
+
+        requireVmLimitFailure(engine, program, EzRuntimeLimits{.instructionBudget = 500},
+                              "Instruction budget exceeded", "VM spin");
+    }
+
+    void vmHonoursCallDepth() {
+        EzEngine engine;
+        // Four calls deep: c -> b -> a -> leaf. This is exactly at the limit,
+        // so the VM must not count the block frames a word body opens as
+        // calls of their own.
+        const auto program = engine.compile(R"(
+word leaf 0 7 end
+word a 0 leaf end
+word b 0 a end
+word c 0 b end
+c
+)", "vm_limits_depth.ez");
+
+        engine.runVm(program, EzRuntimeLimits{
+            .instructionBudget = 10000,
+            .maxCallDepth = 4
+        });
+
+        requireVmLimitFailure(engine, program, EzRuntimeLimits{
+                                  .instructionBudget = 10000,
+                                  .maxCallDepth = 3
+                              },
+                              "Maximum call depth exceeded", "VM call depth 3");
+    }
+
+    void vmHonoursStackDepth() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word blowStack 0
+    1
+    while 1 do
+        dup
+    end
+end
+blowStack
+)", "vm_limits_stack.ez");
+
+        requireVmLimitFailure(engine, program, EzRuntimeLimits{
+                                  .instructionBudget = 10000,
+                                  .maxStackDepth = 16
+                              },
+                              "Stack depth limit exceeded", "VM blowStack");
+    }
+
+    void vmHonoursTableEntryLimit() {
+        EzEngine engine;
+        const auto literal = engine.compile("[ 1 2 3 4 5 ]", "vm_limits_table_literal.ez");
+        requireVmLimitFailure(engine, literal, EzRuntimeLimits{.maxTableEntries = 4},
+                              "table entry limit exceeded", "VM table literal");
+
+        // The table helpers are natives, so this also checks that a native
+        // called by the VM runs under the same table limit.
+        const auto native = engine.compile(R"(
+[ ]
+1 array-push
+2 array-push
+3 array-push
+4 array-push
+5 array-push
+)", "vm_limits_table_native.ez");
+        requireVmLimitFailure(engine, native, EzRuntimeLimits{.maxTableEntries = 4},
+                              "table entry limit exceeded", "VM array-push");
+    }
+
+    void vmHonoursStringSizeLimit() {
+        EzEngine engine;
+        const auto literal = engine.compile("\"abcdefghij\"", "vm_limits_string_literal.ez");
+        requireVmLimitFailure(engine, literal, EzRuntimeLimits{.maxStringBytes = 8},
+                              "string size limit exceeded", "VM string literal");
+
+        const auto concatenated = engine.compile("\"12345\" \"67890\" +",
+                                                 "vm_limits_string_concat.ez");
+        requireVmLimitFailure(engine, concatenated, EzRuntimeLimits{.maxStringBytes = 8},
+                              "string size limit exceeded", "VM string concatenation");
+    }
+
+    void vmHonoursAllocationBudget() {
+        EzEngine engine;
+
+        // A literal is charged by the VM itself.
+        const auto literal = engine.compile("[ 1 2 ]", "vm_limits_allocation_literal.ez");
+        requireVmLimitFailure(engine, literal, EzRuntimeLimits{.maxAllocationBudget = 1},
+                              "allocation budget exceeded", "VM array literal");
+
+        // A literal and a native table helper share one budget. If the VM kept
+        // a counter of its own, both halves would fit under a budget of one and
+        // a script could spend twice what the host allowed.
+        const auto mixed = engine.compile("[ 1 ] [ ] 2 array-push",
+                                          "vm_limits_allocation_mixed.ez");
+        requireVmLimitFailure(engine, mixed, EzRuntimeLimits{.maxAllocationBudget = 1},
+                              "allocation budget exceeded", "VM literal then array-push");
+
+        // The same program fits exactly in a budget of two, so the failure
+        // above is the accounting and not the script.
+        engine.runVm(mixed, EzRuntimeLimits{.maxAllocationBudget = 2});
+    }
+
+    void vmHonoursCancellation() {
+        EzEngine engine;
+        const auto program = engine.compile("word quick 0 42 end quick",
+                                            "vm_limits_cancel.ez");
+
+        requireVmLimitFailure(engine, program, EzRuntimeLimits{
+                                  .cancelRequested = [] { return true; }
+                              },
+                              "Execution cancelled by host", "VM cancellation");
+    }
+
+    // ---------------------------------------------------------------------
     // A runaway script must not hang the host thread.
     // ---------------------------------------------------------------------
 
@@ -1959,6 +2102,13 @@ int main() {
         {"zeroAndNegativeLimitsAreRejectedNotIgnored", zeroAndNegativeLimitsAreRejectedNotIgnored},
         {"setRuntimeLimitsReplacesPreviousLimits", setRuntimeLimitsReplacesPreviousLimits},
         {"runawayScriptReturnsQuickly", runawayScriptReturnsQuickly},
+        {"vmHonoursInstructionBudget", vmHonoursInstructionBudget},
+        {"vmHonoursCallDepth", vmHonoursCallDepth},
+        {"vmHonoursStackDepth", vmHonoursStackDepth},
+        {"vmHonoursTableEntryLimit", vmHonoursTableEntryLimit},
+        {"vmHonoursStringSizeLimit", vmHonoursStringSizeLimit},
+        {"vmHonoursAllocationBudget", vmHonoursAllocationBudget},
+        {"vmHonoursCancellation", vmHonoursCancellation},
         {"nativeWordErrorsAreWrappedAsRuntimeErrors", nativeWordErrorsAreWrappedAsRuntimeErrors},
         {"pcallWordInModuleKeepsModulesApart", pcallWordInModuleKeepsModulesApart},
         {"rootModuleIsDefaultAfterTrailingInclude", rootModuleIsDefaultAfterTrailingInclude},

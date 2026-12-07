@@ -1,0 +1,2 @@
+0 var i
+@i 3 < while @i print @i 1 + ! i do end
