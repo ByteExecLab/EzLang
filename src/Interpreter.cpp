@@ -3075,10 +3075,4 @@ Interpreter::CallScope::~CallScope() {
     }
 }
 
-void Interpreter::printRuntimeErrorContext(const size_t line, const size_t column) const {
-    // Errors belong to the host's error sink, never to script output.
-    std::cerr << buildRuntimeErrorContext(line, column);
-}
-
-
 
