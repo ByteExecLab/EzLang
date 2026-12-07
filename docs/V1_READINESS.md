@@ -4,8 +4,8 @@ What stands between the current tree and a v1 release, checked against the code
 rather than against the roadmap's checkboxes. Every item below was reproduced on
 `devel` at `25d4b62`; the command that shows it is next to it.
 
-Status: **not releasable.** B1, B2 and B3 are closed. B4 remains: `examples/all.ez`
-runs end to end on both engines now, but its boolean output still differs.
+Status: **no blockers remain.** B1-B4 are closed; the "should fix before v1"
+items below are documentation and polish.
 
 ---
 
@@ -93,7 +93,7 @@ Done when:
 
 ### ~~B3. Two recorded parity gaps, one of them a regression~~
 
-Fixed. `ezlang_parity_tests`: **37/37 scripts agree, 0 recorded gaps**, and the
+Fixed. `ezlang_parity_tests`: **38/38 scripts agree, 0 recorded gaps**, and the
 gap list is gone, so a script that disagrees fails the suite.
 
 - `lexical_words.ez` — the VM now binds a `word` defined inside a call in that
@@ -109,31 +109,25 @@ gap list is gone, so a script that disagrees fails the suite.
 A recorded gap is honest only while it is still what it says it is. The gap list
 was hiding a regression, so it is gone rather than kept as debt.
 
-### B4. `examples/all.ez` prints booleans differently on the VM
+### ~~B4. `examples/all.ez` prints booleans differently on the VM~~
 
-`STRUCT_ACCESS` (`.`) is supported on the VM now, so the repo's own tour runs
-end to end on both engines. One output difference remains:
+Fixed. `true` and `false` are the integers `1` and `0` throughout the language:
+the tokenizer stores the value as an int, the interpreter pushes it unchanged,
+and the VM now emits the same int literal instead of converting it to a boolean.
+`examples/all.ez` produces identical output on both engines, and
+`tests/boolean_literals.ez` pins the values in printing and arithmetic.
+
+The old mismatch:
 
 ```ez
 true print
 false print
 ```
 
-| engine | result |
-| --- | --- |
-| interpreter | `1` / `0` |
-| VM | `true` / `false` |
-
-The tokenizer marks the literal as `BOOL_LITERAL`, but `Token`'s three-argument
-constructor takes an `int`, so the interpreter stores `1`/`0`; the compiler
-reads the token type and gives the VM a real boolean. `Utils::toDisplayString`
-knows how to print a boolean, so the interpreter is the odd one.
-
-Done when:
-
-- `true print` and `false print` agree on both engines;
-- `tests/` pins the boolean literals, so the two representations cannot drift
-  apart again.
+| engine | before | after |
+| --- | --- | --- |
+| interpreter | `1` / `0` | `1` / `0` |
+| VM | `true` / `false` | `1` / `0` |
 
 ---
 
@@ -161,17 +155,15 @@ Done when:
 - `EzRuntime::pcallRun` / `pcallWord` / `pcallWordInModule` — failures as data.
 - Frames, `let`/`set`/`var`/`@name`/`!` semantics, module environments, `return`,
   native words, tables, blocks-as-frames, all on both engines.
-- Boolean, `nil`, `?`, `and`, `or`, `not` literals on the VM (commit `25d4b62`).
+- Boolean (`1`/`0`), `nil`, `?`, `and`, `or`, `not` literals on the VM (commit `25d4b62`).
 - Runtime limits: `instructionBudget`, `maxCallDepth`, `maxStackDepth`,
   `maxTableEntries`, `maxStringBytes`, `maxAllocationBudget` and the cancel hook
   are enforced by both the interpreter and the VM; `tests/runtime_tests.cpp`
   covers each limit on each engine.
-- `ctest` 10/10 in both build directories; parity 37/37 scripts, 131/131 checks.
+- `ctest` 10/10 in both build directories; parity 38/38 scripts, 131/131 checks.
 
 ---
 
 ## Suggested order
 
-1. **B4** — the interpreter stores `true`/`false` as `1`/`0` while the VM stores
-   booleans; fix the tokenizer and pin both literals in `tests/`.
-2. The "should fix" list, which is mostly documentation.
+1. The "should fix" list, which is mostly documentation.

@@ -493,16 +493,19 @@ namespace {
                 break;
             }
             case TokenType::BOOL_LITERAL: {
-                // The value rides in the constant slot, not the offset slot:
-                // `false` there reads as "no argument" and the VM would push
-                // the wrong thing.
-                // A `true`/`false` token carries its value as an int: the
-                // tokenizer has no bool overload, so the bool variant is never
-                // the one to read. The token type is what says it is a bool.
-                program.constants.emplace_back(std::get<int>(token.value) != 0);
-                const auto idx = static_cast<int32_t>(program.constants.size() - 1);
+                // `true` and `false` are the integers 1 and 0 throughout the
+                // language. The tokenizer stores the value as an int, the
+                // interpreter pushes it unchanged, and the VM pushes the same
+                // int: a real boolean here would print `true`/`false` and would
+                // not take part in arithmetic the way the interpreter's does.
+                int value = 0;
+                if (const auto* flag = std::get_if<bool>(&token.value)) {
+                    value = *flag ? 1 : 0;
+                } else {
+                    value = std::get<int>(token.value) != 0 ? 1 : 0;
+                }
 
-                emit(Instruction(OpCode::PUSH_BOOL, 0, idx), tokenIndex);
+                emit(Instruction(OpCode::PUSH_INT, value), tokenIndex);
                 break;
             }
             case TokenType::NIL_LITERAL: {
