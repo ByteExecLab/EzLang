@@ -207,18 +207,11 @@ namespace {
      * The gaps that existed when this test was written.
      *
      * A script named here is expected to disagree; it is not a pass, it is a
-     * counted debt. Close one by fixing the VM and deleting its line.
+     * counted debt. Close one by fixing the VM and deleting its line. There are
+     * none right now: every script under tests/ agrees on both engines.
      */
     const std::map<std::string, std::string>& knownVmGaps() {
-        static const std::map<std::string, std::string> gaps = {
-            // A block gets a frame of its own in the interpreter, so a `let`
-            // inside a loop body starts fresh each time round; the VM has one
-            // frame per call, so the second iteration rebinds.
-            // A word defined inside a call is lexical there; the VM still
-            // registers every definition as module-wide, so `greet` stays the
-            // nested one after the call returns.
-            {"lexical_words.ez", "behaviour"},
-        };
+        static const std::map<std::string, std::string> gaps = {};
         return gaps;
     }
 

@@ -406,6 +406,12 @@ void VM::run() {
             // no further.
             case OpCode::BLOCK_ENTER: {
                 m_frames.emplace_back();
+                m_frames.back().isBlock = true;
+                // A block runs in the module of the code that opened it, and
+                // global reads inside it need that module, not the default.
+                if (m_frames.size() > 1) {
+                    m_frames.back().module = m_frames[m_frames.size() - 2].module;
+                }
                 m_blockFrameIndex.push_back(m_frames.size() - 1);
                 m_blockOwners.push_back(static_cast<std::size_t>(ins.argInt));
                 advanceIP();
@@ -999,36 +1005,80 @@ void VM::run() {
                 m_ip += static_cast<std::size_t>(ins.argInt);
                 break;
             }
+            case OpCode::WORD_DEF: {
+                const std::string& name = nameAt(ins, "WORD_DEF");
+                if (ins.argInt < 0 ||
+                    static_cast<std::size_t>(ins.argInt) >= m_program.words.size()) {
+                    throw fail("[VM]: Invalid word index for WORD_DEF");
+                }
+
+                // The definition belongs to the call, not to the block the
+                // statement happens to sit in, so find the nearest call frame.
+                for (auto frame = m_frames.rbegin(); frame != m_frames.rend(); ++frame) {
+                    if (!frame->isBlock) {
+                        frame->localWords[name] = ins.argInt;
+                        break;
+                    }
+                }
+                advanceIP();
+                break;
+            }
             case OpCode::CALL: {
                 const BytecodeWord* found = nullptr;
                 if (ins.argIndex >= 0) {
                     // A call the compiler could not bind where it was written:
                     // the name is resolved here, which is where the interpreter
-                    // resolves it too.
+                    // resolves it too. A word defined by a call that is still
+                    // running comes first, because it shadows the module's own.
+                    //
+                    // The interpreter searches the running module's own call
+                    // scopes, not every module's: a word one module defines
+                    // inside a call is not visible to a word another module is
+                    // running at the time.
                     const std::string& name = nameAt(ins, "CALL");
-                    const auto single = m_program.namedWords.find(name);
-                    const auto many = m_program.wordDefinitions.find(name);
-                    if (single == m_program.namedWords.end() &&
-                        (many == m_program.wordDefinitions.end() || many->second.empty())) {
-                        throw fail("[ERROR]: Unknown word '" + name + "'");
+                    const int32_t here = static_cast<int32_t>(m_frames.back().module);
+                    int32_t localIndex = -1;
+                    for (auto frame = m_frames.rbegin(); frame != m_frames.rend(); ++frame) {
+                        if (frame->module != here) {
+                            continue;
+                        }
+                        const auto it = frame->localWords.find(name);
+                        if (it != frame->localWords.end()) {
+                            localIndex = it->second;
+                            break;
+                        }
                     }
-                    if (many != m_program.wordDefinitions.end() && !many->second.empty()) {
-                        // A name two modules both define: the running module's
-                        // own definition first, since a body reaches its own
-                        // module's words and never another module's word that
-                        // happens to share the name. A module without one of its
-                        // own falls back to the first definition anywhere.
-                        const auto& definitions = many->second;
-                        const int32_t here = static_cast<int32_t>(m_frames.back().module);
-                        const auto own = std::find_if(
-                            definitions.begin(), definitions.end(),
-                            [this, here](const int32_t index) {
-                                return m_program.words[static_cast<std::size_t>(index)].module == here;
-                            });
-                        const int32_t chosen = own != definitions.end() ? *own : definitions.front();
-                        found = &m_program.words[static_cast<std::size_t>(chosen)];
+
+                    if (localIndex >= 0) {
+                        if (static_cast<std::size_t>(localIndex) >= m_program.words.size()) {
+                            throw fail("[VM]: Invalid word index for CALL");
+                        }
+                        found = &m_program.words[static_cast<std::size_t>(localIndex)];
                     } else {
-                        found = &m_program.words[static_cast<std::size_t>(single->second)];
+                        const auto single = m_program.namedWords.find(name);
+                        const auto many = m_program.wordDefinitions.find(name);
+                        if (single == m_program.namedWords.end() &&
+                            (many == m_program.wordDefinitions.end() || many->second.empty())) {
+                            throw fail("[ERROR]: Unknown word '" + name + "'");
+                        }
+                        if (many != m_program.wordDefinitions.end() && !many->second.empty()) {
+                            // A name two modules both define: the running module's
+                            // own definition first, since a body reaches its own
+                            // module's words and never another module's word that
+                            // happens to share the name. A module without one of its
+                            // own falls back to the first definition anywhere.
+                            const auto& definitions = many->second;
+                            const int32_t here = static_cast<int32_t>(m_frames.back().module);
+                            const auto own = std::find_if(
+                                definitions.begin(), definitions.end(),
+                                [this, here](const int32_t index) {
+                                    return m_program.words[static_cast<std::size_t>(index)].module == here;
+                                });
+                            const int32_t chosen = own != definitions.end() ? *own : definitions.front();
+                            found = &m_program.words[static_cast<std::size_t>(chosen)];
+                        } else {
+                            found = &m_program.words[static_cast<std::size_t>(single->second)];
+                        }
                     }
                 } else {
                     const auto index = static_cast<std::size_t>(ins.argInt);

@@ -1,0 +1,30 @@
+; A word a call defines is visible to every call made while it is running,
+; even a word defined outside the call. When the call returns, it is gone.
+
+word greet 0
+    "module" print
+end
+
+word report 0
+    greet
+end
+
+word maker 0
+    word greet 0
+        "local" print
+    end
+
+    word first 0
+        later
+    end
+
+    word later 0
+        "later" print
+    end
+
+    report
+    first
+end
+
+maker
+greet

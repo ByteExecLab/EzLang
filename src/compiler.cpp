@@ -66,6 +66,16 @@ namespace {
     /** Where each name was first defined, so a header can find its own site. */
     std::unordered_map<std::string, std::size_t> firstSiteByName;
 
+    /**
+     * Names that have a definition nested inside a call.
+     *
+     * A call to one of these cannot be bound when the program is compiled: the
+     * interpreter looks in the running call's word table first, and a nested
+     * definition only exists while that call is running. The bytecode keeps
+     * the name and resolves it at run time.
+     */
+    std::unordered_set<std::string> namesWithNested;
+
     /** Where the running word's own frame was opened, innermost last. */
     std::vector<std::size_t> wordFrames;
 
@@ -279,11 +289,23 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     //
     std::unordered_map<std::string, int32_t> words;
 
+    namesWithNested.clear();
+
+    // A word body is a lexical scope, so a definition inside one is found by
+    // the calls that run while it is open, not by the module. The token stream
+    // already nests, so a stack of open word ends gives each header its depth.
+    std::vector<std::size_t> openWordEnds;
+    std::vector<int32_t> openWordSites;
     for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
+        while (!openWordEnds.empty() && i >= openWordEnds.back()) {
+            openWordEnds.pop_back();
+            openWordSites.pop_back();
+        }
         if (tokens[i].type != TokenType::WORD || tokens[i + 1].type != TokenType::IDENTIFIER) {
             continue;
         }
         const auto& name = std::get<std::string>(tokens[i + 1].value);
+        const int depth = static_cast<int>(openWordSites.size());
         const auto site = WordSite{
             .index = static_cast<int32_t>(program.words.size()),
             .module = tokens[i].module,
@@ -295,18 +317,31 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
         // and each header has to compile its own body into its own entry.
         program.words.push_back(BytecodeWord{
             .name = name,
+            .nestingDepth = depth,
             .module = moduleIndex(program, tokens[i].module)
         });
-        firstSiteByName.emplace(name, wordSites.size() - 1);
-        program.nestedWords.push_back(false);
+        const bool nested = depth > 0;
+        program.nestedWords.push_back(nested);
 
-        if (!words.contains(name)) {
-            words.emplace(name, site.index);
+        if (nested) {
+            // A nested definition is not a module word. Its name still has to
+            // be resolved at run time, because the call that can see it is the
+            // call that defined it.
+            namesWithNested.insert(name);
+        } else {
+            firstSiteByName.emplace(name, wordSites.size() - 1);
+
+            if (!words.contains(name)) {
+                words.emplace(name, site.index);
+            }
+
+            if (!program.modules.empty() && tokens[i].module != program.modules.front()) {
+                wordsElsewhere.insert(name);
+            }
         }
 
-        if (!program.modules.empty() && tokens[i].module != program.modules.front()) {
-            wordsElsewhere.insert(name);
-        }
+        openWordEnds.push_back(matchingEnd(tokens, i));
+        openWordSites.push_back(site.index);
     }
 
     // A call written in a module that defines the name itself is bound to that
@@ -318,11 +353,11 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     // are collected here: leaving every imported word to run time would bind
     // nothing, and the bytecode would stop saying what it means.
     std::unordered_map<std::string, int32_t> ambiguous;
-    for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
-        if (tokens[i].type != TokenType::WORD || tokens[i + 1].type != TokenType::IDENTIFIER) {
+    for (const auto& site : wordSites) {
+        if (program.nestedWords[static_cast<std::size_t>(site.index)]) {
             continue;
         }
-        const auto& name = std::get<std::string>(tokens[i + 1].value);
+        const std::string& name = program.words[static_cast<std::size_t>(site.index)].name;
         if (!ambiguous.contains(name) && !firstSiteByName.contains(name)) {
             continue;
         }
@@ -330,9 +365,8 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
             words.erase(name);
             continue;
         }
-        const WordSite& site = wordSites[firstSiteByName.at(name)];
-        const bool sameModule = site.module == tokens[i].module;
-        if (sameModule) {
+        const WordSite& first = wordSites[firstSiteByName.at(name)];
+        if (first.module == site.module) {
             words[name] = site.index;
         } else {
             words.erase(name);
@@ -375,6 +409,9 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     // definition has to be reachable by name at run time. The VM picks the
     // running module's own definition where there is one.
     for (const auto& site : wordSites) {
+        if (program.nestedWords[static_cast<std::size_t>(site.index)]) {
+            continue;
+        }
         const std::string& name = program.words[static_cast<std::size_t>(site.index)].name;
         program.namedWords.emplace(name, site.index);
     }
@@ -384,6 +421,9 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     for (const auto& [name, index] : ambiguous) {
         (void) index;
         for (const auto& site : wordSites) {
+            if (program.nestedWords[static_cast<std::size_t>(site.index)]) {
+                continue;
+            }
             if (program.words[static_cast<std::size_t>(site.index)].name == name) {
                 program.wordDefinitions[name].push_back(site.index);
             }
@@ -826,6 +866,13 @@ namespace {
                 program.words[static_cast<std::size_t>(wordIndex)].nestingDepth = wordDepth;
                 program.nestedWords[static_cast<std::size_t>(wordIndex)] = wordDepth > 0;
 
+                // A nested definition is bound when the call reaches it, in
+                // that call's own word table. The interpreter does the same, so
+                // the word is visible to the call and gone when it returns.
+                if (wordDepth > 0) {
+                    emit(Instruction(OpCode::WORD_DEF, wordIndex, nameConstant(name)), tokenIndex);
+                }
+
                 // Skip the body while walking the program: a definition is not
                 // a statement. Patched once the body's length is known.
                 const std::size_t skipAt = program.code.size();
@@ -1001,6 +1048,14 @@ namespace {
 
             case TokenType::IDENTIFIER: {
                 const auto& name = std::get<std::string>(token.value);
+                // A name some call defines lexically can shadow a module word
+                // while that call runs, so the bytecode cannot bind it where it
+                // is written. It keeps the name and the VM looks in the open
+                // calls first, as the interpreter does.
+                if (namesWithNested.contains(name)) {
+                    emit(Instruction(OpCode::CALL, 0, nameConstant(name)), tokenIndex);
+                    break;
+                }
                 if (const auto word = words.find(name); word != words.end()) {
                     emit(Instruction(OpCode::CALL, word->second), tokenIndex);
                     break;

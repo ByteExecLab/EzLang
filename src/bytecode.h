@@ -50,8 +50,10 @@ enum class OpCode {
     // Jump over a word body when the program reaches its definition.
     JUMP_FORWARD,
 
-    // The `word name arity` header of a definition: declares nothing at run
-    // time, but keeps the arity check and the name in one place.
+    // The `word name` header of a definition reached at run time. A top-level
+    // definition is declared before the program runs; a nested one is bound in
+    // the current call's word table when this instruction executes, so it is
+    // lexical to that call and gone when the call returns.
     WORD_DEF,
 
     /**

@@ -1,0 +1,16 @@
+export { maker }
+
+import { report } from "nested_reporter.ez"
+
+word greet 0
+    "owner" print
+end
+
+word maker 0
+    word greet 0
+        "local" print
+    end
+
+    report
+    greet
+end

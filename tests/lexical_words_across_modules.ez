@@ -1,0 +1,6 @@
+; A word a call defines is visible to its own module's calls, not to a word
+; another module is running at the time.
+
+import { maker } from "modules/nested_owner.ez"
+
+maker

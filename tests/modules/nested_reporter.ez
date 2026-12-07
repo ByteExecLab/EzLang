@@ -1,0 +1,9 @@
+export { report }
+
+word greet 0
+    "reporter" print
+end
+
+word report 0
+    greet
+end

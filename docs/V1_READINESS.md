@@ -4,14 +4,14 @@ What stands between the current tree and a v1 release, checked against the code
 rather than against the roadmap's checkboxes. Every item below was reproduced on
 `devel` at `25d4b62`; the command that shows it is next to it.
 
-Status: **not releasable.** Four blockers, of which one is a language bug a user
-hits in the first ten minutes and one is a safety gap in the embedding promise.
+Status: **not releasable.** B1, B2 and B3 are closed. B4 remains: `examples/all.ez`
+runs end to end on both engines now, but its boolean output still differs.
 
 ---
 
 ## Blockers
 
-### B1. The `cond while … do` form is broken on both engines
+### ~~B1. The `cond while … do` form is broken on both engines~~
 
 A loop whose condition is written *before* `while` mis-collects its tokens: the
 collector stops on the first token of the body, so the body is treated as the
@@ -66,7 +66,7 @@ Done when:
 - `tests/` holds at least one script per form, so the suite fails if either
   breaks again.
 
-### B2. The VM honours no resource limits
+### ~~B2. The VM honours no resource limits~~
 
 `EzEngine::runVm` builds its runtime with a default-constructed
 `EzRuntimeLimits{}`, and `src/vm.cpp` contains no reference to
@@ -91,44 +91,49 @@ Done when:
 - a test runs an infinite loop on the VM with a small budget and asserts it
   stops with a structured error, not a hang.
 
-### B3. Two recorded parity gaps, one of them a regression
+### ~~B3. Two recorded parity gaps, one of them a regression~~
 
-`ezlang_parity_tests`: **30/32 scripts agree, 2 recorded gaps.**
+Fixed. `ezlang_parity_tests`: **37/37 scripts agree, 0 recorded gaps**, and the
+gap list is gone, so a script that disagrees fails the suite.
 
-- `lexical_words.ez` — a `word` defined inside a call is lexical in the
-  interpreter and module-wide on the VM. The VM fails outright with
-  `compileToBytecode: word 'maker' has a broken body entry`.
-- `module_environments.ez` — interpreter `11 / 22`, VM `11 / 11`. Commit
-  `c0c15d5` states this script passes on both engines, so it has regressed since.
-  The gap list records it as `behaviour`, which is why the suite stays green.
+- `lexical_words.ez` — the VM now binds a `word` defined inside a call in that
+  call's own word table. The definition shadows the module's word only while the
+  call runs, is visible to the calls it makes from the same module, and is gone
+  when the call returns. `tests/lexical_words_called_while_open.ez` pins the
+  first half; `tests/lexical_words_across_modules.ez` pins that a word another
+  module is running does not see it.
+- `module_environments.ez` — the VM's base frame now carries the root module
+  instead of module 0, so a program that starts with an include keeps its own
+  globals. The script agrees on both engines again.
 
-A recorded gap is honest only while it is still what it says it is. A gap that
-has regressed to a different failure is a stale entry, and it hides a real
-break.
+A recorded gap is honest only while it is still what it says it is. The gap list
+was hiding a regression, so it is gone rather than kept as debt.
 
-Done when:
+### B4. `examples/all.ez` prints booleans differently on the VM
 
-- `module_environments.ez` is either fixed or its gap entry says what it now
-  does;
-- `lexical_words.ez` is fixed (needs per-call word tables in the bytecode) or
-  explicitly deferred with a reason.
-
-### B4. `examples/all.ez` — the repo's own tour — cannot run on the VM
-
-`STRUCT_ACCESS` (`.`) is the last token the bytecode compiler refuses:
+`STRUCT_ACCESS` (`.`) is supported on the VM now, so the repo's own tour runs
+end to end on both engines. One output difference remains:
 
 ```ez
-{ "name" "EzLang" "year" 2026 } dup "year" . print
+true print
+false print
 ```
 
 | engine | result |
 | --- | --- |
-| interpreter | prints `2026` |
-| VM | `compileToBytecode: unsupported token STRUCT_ACCESS` |
+| interpreter | `1` / `0` |
+| VM | `true` / `false` |
 
-So the one program that demonstrates the language end to end only works on one
-engine. Either the VM gets the opcode, or v1 declares the interpreter the
-supported engine and says so in `README.md` and `docs/EMBEDDING.md`.
+The tokenizer marks the literal as `BOOL_LITERAL`, but `Token`'s three-argument
+constructor takes an `int`, so the interpreter stores `1`/`0`; the compiler
+reads the token type and gives the VM a real boolean. `Utils::toDisplayString`
+knows how to print a boolean, so the interpreter is the odd one.
+
+Done when:
+
+- `true print` and `false print` agree on both engines;
+- `tests/` pins the boolean literals, so the two representations cannot drift
+  apart again.
 
 ---
 
@@ -143,9 +148,6 @@ supported engine and says so in `README.md` and `docs/EMBEDDING.md`.
 - **`std/StdIo.cpp` is in `ezlang_cli`, not `ezlang_core`** — correct for M4's
   "capabilities opt-in", but nowhere stated. One line in `docs/EMBEDDING.md`
   saying the core registers no I/O words at all.
-- **The parity test's gap list needs a staleness check** beyond "a listed gap
-  that starts passing fails": B3's regression shows a gap can change its failure
-  and stay green. Record the expected failure text with the gap.
 
 ---
 
@@ -160,21 +162,16 @@ supported engine and says so in `README.md` and `docs/EMBEDDING.md`.
 - Frames, `let`/`set`/`var`/`@name`/`!` semantics, module environments, `return`,
   native words, tables, blocks-as-frames, all on both engines.
 - Boolean, `nil`, `?`, `and`, `or`, `not` literals on the VM (commit `25d4b62`).
-- Interpreter limits: `instructionBudget`, `maxCallDepth`, `maxAllocationBudget`,
-  cancel hook (`Interpreter.cpp:2474`).
-- `ctest` 10/10 in both build directories; parity 131/131 checks.
+- Runtime limits: `instructionBudget`, `maxCallDepth`, `maxStackDepth`,
+  `maxTableEntries`, `maxStringBytes`, `maxAllocationBudget` and the cancel hook
+  are enforced by both the interpreter and the VM; `tests/runtime_tests.cpp`
+  covers each limit on each engine.
+- `ctest` 10/10 in both build directories; parity 37/37 scripts, 131/131 checks.
 
 ---
 
 ## Suggested order
 
-1. **B1** — with a debugger, not with print-and-rebuild. One breakpoint on
-   `collectUntil` at `m_pos == 9` settles the mechanism in a single pass. Then
-   pin both loop forms in `tests/`.
-2. **B3** — restore `module_environments.ez`, and make the gap list record the
-   expected failure so a regression cannot hide.
-3. **B2** — thread `EzRuntimeLimits` into `runVm`; this is a small, well-defined
-   change with an obvious test.
-4. **B4** — decide: opcode or documented divergence. Do not leave it undecided
-   in a v1.
-5. The "should fix" list, which is mostly documentation.
+1. **B4** — the interpreter stores `true`/`false` as `1`/`0` while the VM stores
+   booleans; fix the tokenizer and pin both literals in `tests/`.
+2. The "should fix" list, which is mostly documentation.

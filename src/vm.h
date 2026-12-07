@@ -112,6 +112,19 @@ private:
     struct Frame {
         std::unordered_map<std::string, StackValue> locals;
 
+        /**
+         * Words this call defined, by name.
+         *
+         * A `word` inside a call is lexical: the calls it makes see it, the
+         * module never does, and it goes away when the call returns. Only call
+         * frames and the program frame hold these; a block keeps the table of
+         * the call it belongs to.
+         */
+        std::unordered_map<std::string, int32_t> localWords;
+
+        /** Whether this frame is a block, not a call of its own. */
+        bool isBlock = false;
+
         /** Where RET goes back to. Unused by the program's own frame. */
         std::size_t returnIp = 0;
 
