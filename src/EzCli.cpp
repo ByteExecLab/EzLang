@@ -15,6 +15,10 @@
 #include "std/StdIo.h"
 #include "std/StdIoHost.h"
 
+#ifndef EZLANG_VERSION
+#define EZLANG_VERSION "dev"
+#endif
+
 namespace {
     /**
      * The CLI is the host, so the CLI owns the disk.
@@ -178,6 +182,9 @@ namespace ezcli {
                 result.options.dumpTokens = true;
             } else if (arg == "--vm") {
                 result.options.useVm = true;
+            } else if (arg == "--version" || arg == "-v") {
+                result.status = ParseStatus::Version;
+                return result;
             } else if (arg == "--help" || arg == "-h") {
                 result.status = ParseStatus::Help;
                 return result;
@@ -204,6 +211,11 @@ namespace ezcli {
 
     void printUsage(const std::string& programName, std::ostream& out) {
         out << "Usage: " << programName << " [--dump-tokens] [--vm] <source-file>\n";
+        out << "       " << programName << " --version\n";
+    }
+
+    std::string versionString() {
+        return std::string("ezlang ") + EZLANG_VERSION;
     }
 
     int run(const Options& options, std::ostream& err) {
@@ -252,6 +264,9 @@ namespace ezcli {
         switch (parsed.status) {
             case ParseStatus::Help:
                 printUsage(argv[0], std::cout);
+                return 0;
+            case ParseStatus::Version:
+                std::cout << versionString() << "\n";
                 return 0;
             case ParseStatus::Error:
                 std::cerr << "Error: " << parsed.message << "\n";

@@ -49,17 +49,19 @@ For runnable examples covering basic calls, in-memory modules, sandboxing, table
 
 ### Control Flow
 - `if / else / endif`
-- `while / do / end`
+- `while / do / end`, with the condition before or after `while`
 - `break / continue / return`
 
 ### Values
 - `int`
 - `double`
-- `bool`
 - `string` (supports `\a`, `\n`, `\t`, `\r`, `\b`, `\f`, `\v`, `\0`, `\\`, and `\"` escapes)
 - `nil`
 - tables
 - userdata
+
+`true` and `false` are integer literals (`1` and `0`), not a separate boolean type.
+Host code may also pass a `bool` value through the C++ API.
 
 Tables are **reference values**. `dup`, `let`, `set`, `@name` and passing a table to a
 word all copy the *reference*, not the table: every copy points at the same table, so
@@ -107,6 +109,9 @@ drop
 
 ## Quick Language Tour
 
+For a runnable tour of the whole language, see [examples/all.ez](/examples/all.ez).
+It produces identical output on the interpreter and `--vm`.
+
 ```ezlang
 10 var counter
 
@@ -145,6 +150,23 @@ word bump 1
 end
 
 5 bump print
+```
+
+Loops (both forms work, and both print `0 1 2`):
+
+```ezlang
+0 var i
+while @i 3 < do
+    @i print
+    @i 1 + ! i
+end
+
+0 var j
+@j 3 < while
+    @j print
+    @j 1 + ! j
+do
+end
 ```
 
 Notes:
@@ -539,7 +561,8 @@ auto result = runtime.pcallWordInModule("plugin.ez", "tick");
 ### Requirements
 - C++20 compiler
 - CMake
-- Windows currently has the most testing
+- v1 support: Linux (CI) and Windows/MinGW (tested locally). Other platforms
+  have not been tested; the engine itself has no platform-specific code.
 
 ### Build
 
@@ -566,6 +589,12 @@ VM path:
 
 ```bash
 ./ezlang --vm example.ez
+```
+
+Version:
+
+```bash
+./ezlang --version
 ```
 
 ### Tests

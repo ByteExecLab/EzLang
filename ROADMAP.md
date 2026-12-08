@@ -23,7 +23,7 @@
 
 Open in M1:
 - A word's runtime error is reported at its call site, not at the failing token inside its body. The exact token is on the trace's innermost frame, and the error's own `line`/`column`/`snippet` are the same place, so a host reading either sees one position.
-- `Interpreter::printRuntimeErrorContext` still writes to `std::cerr` directly; it is not part of the script output path, but a host that wants its errors elsewhere has to re-render `EzError` itself.
+- ~~`Interpreter::printRuntimeErrorContext` still writes to `std::cerr` directly~~: the method was unused and has been deleted. The redefinition warning that also wrote to `std::cerr` is gone too; the engine is silent and the host renders `EzError` itself.
 
 ### M2. Proper Runtime Semantics
 - [x] Real call frames for words in [`/D:/projects/tryit/ezlang/src/Interpreter.cpp`](D:/projects/tryit/ezlang/src/Interpreter.cpp): each word call gets an isolated frame that records its word and call site, `if`/`while` bodies get a block frame chained to the call they run in, and `let`/`set` semantics are explicit — `let` binds into one frame and refuses a rebind, `set` changes a local it can see and never falls back to a global.
@@ -34,6 +34,7 @@ Open in M1:
 - Keep current language surface mostly stable; do not add major new syntax until frame/local semantics are correct.
 
 ### M3. Embedding API v1
+- [x] Delivered as `EzEngine`, `EzCompiledProgram`, `EzRuntime`, `EzError` / `EzRuntimeFailure` and `EzHostIo` (see `docs/API.md`). The sketch below used different names (`EzEngineConfig`, `EzCompiledScript`, `EzContext`, `EzResult<T>`); the capabilities are present under the shipped names.
 - Add a host-facing API centered on four types:
     - `EzEngineConfig`: native registrations, import resolver, limits defaults, feature flags.
     - `EzCompiledScript`: compiled source/unit plus metadata.
@@ -51,18 +52,18 @@ Open in M1:
     - Native functions receive explicit args, return explicit values/errors, and do not manipulate the raw VM stack directly.
 
 ### M4. Safety and Host Control
-- Add runtime limits required for untrusted scripts:
+- [x] Add runtime limits required for untrusted scripts:
     - instruction budget
     - max call depth
     - max allocated memory / aggregate size
     - optional wall-clock cancellation hook
-- Make stdlib capabilities opt-in by module or binding group; no direct filesystem/process access from core language.
-- Move `sys-read-*` and `sys-write*` behind host-provided bindings so the host decides whether IO exists.
-- Ensure import resolution is fully host-controlled: no implicit disk access in embedded mode.
+- [x] Make stdlib capabilities opt-in by module or binding group; no direct filesystem/process access from core language.
+- [x] Move `sys-read-*` and `sys-write*` behind host-provided bindings so the host decides whether IO exists.
+- [x] Ensure import resolution is fully host-controlled: no implicit disk access in embedded mode.
 
 ### M5. VM and Tooling
-- [x] A parity test that can fail: `tests/parity_tests.cpp` (`ezlang_parity_tests`) runs every script under `tests/` on the interpreter and on the VM and compares what a host would see — the text written to the sink, or the failure's phase and message. Gaps are counted against an explicit list, not skipped, so the suite reports a number: **30/32 scripts agree today, 2 recorded gaps**. A script that starts agreeing while still listed fails the test, and so does a listed gap that stops failing the way it is recorded, so the list cannot rot.
-- [x] Variables on the VM: `let`, `set`, `var`, `@name` and `value ! name` compile and run with the interpreter's rules — a call frame of its own, `let` refusing a rebind, `set` reaching only a local it can see, globals only through their explicit syntax — plus a frame stack in `vm.cpp` (`CALL`/`RET` are still unimplemented, so nothing pushes past the top-level frame yet). `var_initial_value.ez` moved to agreeing; the parity test also pins seven variable-mistake messages that both engines must refuse, so an agreeing count cannot hide a VM that accepts what the interpreter rejects.
+- [x] A parity test that can fail: `tests/parity_tests.cpp` (`ezlang_parity_tests`) runs every script under `tests/` on the interpreter and on the VM and compares what a host would see — the text written to the sink, or the failure's phase and message. Gaps used to be counted against an explicit list; that list is now empty, so the suite reports **38/38 scripts agree, 0 known gaps** and a disagreeing script fails outright.
+- [x] Variables on the VM: `let`, `set`, `var`, `@name` and `value ! name` compile and run with the interpreter's rules — a call frame of its own, `let` refusing a rebind, `set` reaching only a local it can see, globals only through their explicit syntax. `var_initial_value.ez` moved to agreeing; the parity test also pins seven variable-mistake messages that both engines must refuse, so an agreeing count cannot hide a VM that accepts what the interpreter rejects.
 - [x] Words on the VM: `word` defines, a bare name that names a word compiles to `CALL`, and `CALL`/`RET` push and pop a frame with a return address, an arity check and a call-depth limit. A body is compiled once, sits inline behind a `JUMP_FORWARD` that skips it, and ends with an explicit `RET` so a call can never fall out of its own body. Definitions are declared before the program runs, so a call may appear above the word it names. Five scripts moved to agreeing at once (`local_basic`, `local_scope_frames`, `local_shadows_global`, `global_runtime_lookup`, `global_word_reads_global`).
 - [x] Control flow on the VM: `if`/`else`/`endif`, `while`/`do`/`end`, `break` and `continue`, plus the six comparisons and the stack shufflers (`dup`, `swap`, `drop`, `over`, `tuck`, `nip`). A condition is compiled in place and tested by `JUMP_IF_FALSE`; a loop's condition sits before its body and the body jumps back to it, so a loop's state is entirely in the instruction pointer. `break` jumps past the loop and `continue` to its condition, patched once the loop's end is known — the VM needs no loop state at all. Five more scripts agree: `if_basic`, `if_else_nested`, `negatives_compare`, `while_basic`, `while_break`.
 - Found while pinning the messages: the interpreter accepted `continue` at the top level and silently did nothing, because its handler never raised the control signal that `execute()` refuses. Both engines now refuse it with the same words, and `break`'s message lost a stray `]`.
@@ -72,7 +73,7 @@ Open in M1:
 - [x] Blocks are frames on the VM, as they are in the interpreter: an `if` branch and a loop body each open one, so a `let` inside is gone when the block is left and fresh each time round a loop. `break`, `continue` and `return` drop the frames they jump out of. `block_scope.ez` agrees.
   - The frames are tracked by index, not assumed to be the top: the first version popped `m_frames.back()` on every leave, which took the program's own frame and lost the instruction pointer — seven scripts hung instead of failing. A trace of the instruction pointer found it.
 - The parity test was measuring the wrong thing for includes: its script list was flat, so an included module like `left.ez` was never a candidate when the resolver had to find `common.ez`, and the shared leaf silently resolved to a missing file. `include_once.ez` looked like a VM gap when the test's own resolver was wrong. The list is recursive now, and the script count went 27 to 32 — five included modules that were never being checked. The interpreter and the VM now agree on `include_once.ez`, so the last include gap is gone.
-- Known VM divergence, recorded rather than hidden: a word defined inside a call is lexical in the interpreter and module-wide on the VM, so `lexical_words.ez` runs on both and disagrees; a block has a frame of its own in the interpreter, so a `let` in a loop body starts fresh each iteration, which `block_scope.ez` shows. The parity test's gap list now says `behaviour` for a gap where both engines run, not only `compile`.
+- No known VM divergence: a nested `word` is bound per call on both engines (`lexical_words.ez`, `lexical_words_called_while_open.ez`, `lexical_words_across_modules.ez`), block frames start fresh on both (`block_scope.ez`), and a program that begins with an include keeps its own globals (`module_environments.ez`, `include_once.ez`).
 - Keep interpreter execution as the reference implementation until tests prove VM parity.
 - Expand only after the host API is stable:
     - compile once, run many

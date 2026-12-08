@@ -198,6 +198,18 @@ namespace {
         require(parsed.status == ezcli::ParseStatus::Help, "--help should request usage");
     }
 
+    void parseArgsHandlesVersion() {
+        for (const std::string flag : {std::string("--version"), std::string("-v")}) {
+            Argv argv({flag});
+            const auto parsed = ezcli::parseArgs(argv.argc(), argv.argv());
+            require(parsed.status == ezcli::ParseStatus::Version, flag + " should request the version");
+        }
+
+        const std::string version = ezcli::versionString();
+        require(version.rfind("ezlang ", 0) == 0, "the version should name the program");
+        require(version.size() > std::string("ezlang ").size(), "the version should not be empty");
+    }
+
     void runRendersLoadErrorsWithoutTerminating() {
         std::ostringstream err;
         const int code = ezcli::run(
@@ -221,6 +233,7 @@ int main() {
         {"parseArgsAcceptsFlagsInAnyOrder", parseArgsAcceptsFlagsInAnyOrder},
         {"parseArgsReportsMissingAndUnknownArguments", parseArgsReportsMissingAndUnknownArguments},
         {"parseArgsHandlesHelp", parseArgsHandlesHelp},
+        {"parseArgsHandlesVersion", parseArgsHandlesVersion},
         {"runRendersLoadErrorsWithoutTerminating", runRendersLoadErrorsWithoutTerminating}
     };
 

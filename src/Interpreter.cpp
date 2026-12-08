@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <functional>
-#include <iostream>
 #include <map>
 #include <sstream>
 #include <utility>
@@ -1459,14 +1458,8 @@ void Interpreter::executeWordDefinition() {
     }
 
     // At the top level it belongs to the module. Redefining is allowed and the
-    // last definition wins, but a program that defines the same word twice in
-    // one module is usually a mistake, so the earlier one is named.
-    if (const auto previous = module->words.find(name); previous != module->words.end()) {
-        std::cerr << "[WARNING]: word '" << name << "' redefined at " << def.moduleName
-                  << ":" << def.line << ":" << def.column
-                  << ", replacing the definition at line " << previous->second.line << "\n";
-    }
-
+    // last definition wins; the engine stays silent, so the host decides
+    // whether to warn.
     module->words[name] = std::move(def);
 }
 

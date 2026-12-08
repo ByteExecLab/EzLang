@@ -1,0 +1,50 @@
+# Changelog
+
+## v1.0.0
+
+The first release of the embeddable EzLang engine.
+
+### Language
+
+- Postfix, stack-based execution with user-defined words, `while`, `if`/`else`,
+  `break`, `continue` and `return`.
+- Frame-local `let`/`set`, per-module global environments (`var`, `@name`,
+  `! name`), tables, userdata and imported modules.
+- A `word` defined inside a call is lexical to that call: it shadows a module
+  word while the call runs and is gone when the call returns.
+- `true` and `false` are the integers `1` and `0`, including in arithmetic.
+
+### Embedding
+
+- `ezlang_core` holds the engine and never reads `argv`, opens a file, or writes
+  to `std::cout`/`std::cerr`; the CLI (`ezlang_cli`) owns all host policy.
+- `EzEngine`, `EzCompiledProgram`, `EzRuntime`, `EzError` and `EzHostIo` form the
+  host boundary, with protected `pcallRun`/`pcallWord` entry points.
+- Runtime limits for untrusted scripts: instruction budget, call depth, stack
+  depth, table entries, string bytes, allocation budget and a cancellation hook,
+  enforced by both engines.
+- Host-controlled imports, native registration, stdio and userdata.
+
+### VM
+
+- The bytecode VM agrees with the interpreter on every script the test suite
+  runs: **38/38 scripts, 0 recorded gaps**.
+- Runtime limits are enforced on the VM as well as the interpreter.
+- Nested words, module environments, blocks-as-frames, tables, natives and
+  control flow all match the interpreter.
+
+### Tooling
+
+- `ctest` suite: 10/10 tests, including a parity test that fails when the two
+  engines disagree.
+- `ezlang --version` reports the release version.
+- `examples/all.ez` runs end to end and produces identical output on the
+  interpreter and `--vm`.
+
+### Fixes since the pre-release tree
+
+- Fixed the condition-first `while` form, which mis-collected its body.
+- Made the VM honour runtime resource limits.
+- Bound nested words per call on the VM and restored root-module globals.
+- Made boolean literals integers on the VM, matching the interpreter.
+- Removed the last engine-side writes to `std::cerr`.

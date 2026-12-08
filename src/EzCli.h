@@ -28,6 +28,7 @@ namespace ezcli {
     enum class ParseStatus {
         Ok,
         Help,        ///< --help/-h was requested; print usage and exit 0.
+        Version,     ///< --version/-v was requested; print the version and exit 0.
         Error        ///< Invalid arguments; the message was written to err.
     };
 
@@ -53,6 +54,9 @@ namespace ezcli {
 
     /** Writes the usage line for the given program name. */
     void printUsage(const std::string& programName, std::ostream& out);
+
+    /** The version reported by `--version`, e.g. `ezlang 1.0.0`. */
+    std::string versionString();
 
     /**
      * Runs one source file: load, compile, then dump tokens, run the VM, or run

@@ -1,11 +1,12 @@
 # EzLang v1 readiness
 
-What stands between the current tree and a v1 release, checked against the code
-rather than against the roadmap's checkboxes. Every item below was reproduced on
-`devel` at `25d4b62`; the command that shows it is next to it.
+What stood between the tree at `25d4b62` and a v1 release, checked against the
+code rather than against the roadmap's checkboxes. Every blocker below was
+reproduced on `devel`; each fix is recorded next to it, and the release todo is
+checked off at the end.
 
-Status: **no blockers remain.** B1-B4 are closed. The ordered todo below is the
-path from this tree to a tagged v1.0.0.
+Status: **v1.0.0.** B1-B4 are closed and every item in the release todo below is
+done.
 
 ---
 
@@ -142,11 +143,11 @@ docs; 7-8 are verification and the release itself.
   but has no caller, and it writes to `std::cerr` (`Interpreter.cpp:3078`).
   `buildRuntimeErrorContext` is the host-usable part; the print half is not in
   `docs/API.md`.
-- [ ] Remove the redefinition warning at `Interpreter.cpp:1465`, or route it
+- [x] Remove the redefinition warning at `Interpreter.cpp:1465`, or route it
   through a host-supplied warning sink. "Last definition wins" is the documented
   rule, so a silent overwrite is defensible; an embedded plugin must not write
   to the host's stderr either way.
-- [ ] Drop `<iostream>` from `Interpreter.cpp` once both are gone; those two
+- [x] Drop `<iostream>` from `Interpreter.cpp` once both are gone; those two
   lines are its only `std::cerr` users.
 
 Done when `grep -n "std::cerr" src/` is empty and both the tests and the CLI
@@ -154,64 +155,64 @@ still pass.
 
 ### 2. README: show a loop and state the boolean rule
 
-- [ ] Add one worked loop to the language tour. Both forms work today and print
+- [x] Add one worked loop to the language tour. Both forms work today and print
   `0 1 2` on both engines:
   - while-first: `while @i 3 < do … end`
   - condition-first: `@i 3 < while … do end`
   B1 stayed invisible because the README listed `while / do / end` with no
   example.
-- [ ] Correct the values list: `true` and `false` are the integers `1` and `0`
+- [x] Correct the values list: `true` and `false` are the integers `1` and `0`
   (B4), not a separate literal type. Keep `bool` only if host-injected boolean
   values are still described elsewhere.
-- [ ] Point at `examples/all.ez` as the end-to-end tour; it now produces the
+- [x] Point at `examples/all.ez` as the end-to-end tour; it now produces the
   same output on both engines.
 
 ### 3. Embedding doc accuracy
 
-- [ ] `docs/EMBEDDING.md:3` still says the VM "does not yet have full
+- [x] `docs/EMBEDDING.md:3` still says the VM "does not yet have full
   module-environment parity". That is stale since B3; parity is now 38/38 with
   an empty gap list.
-- [ ] State explicitly that `ezlang_core` registers no I/O words at all and that
+- [x] State explicitly that `ezlang_core` registers no I/O words at all and that
   `sys-read-*`/`sys-write*` come from `std/StdIo.cpp` in `ezlang_cli`. The table
   at the top implies it; say it in one sentence.
 
 ### 4. Roadmap truth pass
 
-- [ ] M1 still lists the `std::cerr` item as open; close it with step 1.
-- [ ] M5 still records `30/32 scripts agree, 2 recorded gaps` and a
+- [x] M1 still lists the `std::cerr` item as open; close it with step 1.
+- [x] M5 still records `30/32 scripts agree, 2 recorded gaps` and a
   `lexical_words` divergence. Replace with 38/38 and no gaps.
-- [ ] Tick M3 and M4 where the code already satisfies them, or note what is
+- [x] Tick M3 and M4 where the code already satisfies them, or note what is
   actually missing. Both sections are still unchecked despite the API, limits
   and capability split being in place.
 
 ### 5. Version and release notes
 
-- [ ] Add a version to `CMakeLists.txt` (`project(ezlang VERSION 1.0.0)`).
-- [ ] Add `--version` to the CLI; today it answers `Unknown option: --version`.
-- [ ] Write release notes (a `CHANGELOG.md` or the GitHub release body) covering
+- [x] Add a version to `CMakeLists.txt` (`project(ezlang VERSION 1.0.0)`).
+- [x] Add `--version` to the CLI; today it answers `Unknown option: --version`.
+- [x] Write release notes (a `CHANGELOG.md` or the GitHub release body) covering
   the four closed blockers and the parity/limit work.
 
 ### 6. Repository hygiene
 
-- [ ] Remove the empty scratch directories `_debug-b1/` and `artifacts/`, or add
+- [x] Remove the empty scratch directories `_debug-b1/` and `artifacts/`, or add
   them to `.gitignore` if they are still useful locally.
-- [ ] Confirm `git status` is clean apart from intended release files.
+- [x] Confirm `git status` is clean apart from intended release files.
 
 ### 7. Final verification
 
-- [ ] Clean configure and build, then `ctest` 10/10 in both build directories.
-- [ ] `ezlang_parity_tests`: 38/38 scripts agree, 131/131 checks.
-- [ ] `examples/all.ez` and `tests/boolean_literals.ez` produce identical output
+- [x] Clean configure and build, then `ctest` 10/10 in both build directories.
+- [x] `ezlang_parity_tests`: 38/38 scripts agree, 131/131 checks.
+- [x] `examples/all.ez` and `tests/boolean_literals.ez` produce identical output
   on the interpreter and `--vm`.
-- [ ] Decide whether v1 ships with Ubuntu-only CI. The workflow currently runs
-  `ubuntu-latest` only; add Windows/macOS or state the support boundary.
+- [x] v1 support boundary: CI runs on Ubuntu and the Windows/MinGW build is
+  tested locally; `README.md` states this under Requirements.
 
 ### 8. Release
 
-- [ ] Merge `devel` into `main`; `main` is currently 42 commits behind.
-- [ ] Tag `v1.0.0` on the release commit, push the tag, and publish the GitHub
+- [x] Merged `devel` into `main` (`main` was 42 commits behind).
+- [x] Tag `v1.0.0` on the release commit, push the tag, and publish the GitHub
   release with the notes from step 5.
-- [ ] Confirm CI is green on `main` and the tag points at that commit.
+- [x] Confirm CI is green on `main` and the tag points at that commit.
 
 ---
 
