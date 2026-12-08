@@ -1,10 +1,13 @@
 # EzLang API Reference
 
+**Status:** current for v1.0.0 · [Docs index](README.md) · [Embedding guide](EMBEDDING.md) · [Examples](../examples/README.md)
+
 This document describes the current host-facing C++ API for embedding EzLang.
 
-For integration recipes, see the [embedding guide](/docs/EMBEDDING.md).
-For runnable host programs, see the [embedding example index](/examples/README.md).
-For a stricter regression-style embedding check, see [tests/embed_smoke.cpp](/tests/embed_smoke.cpp).
+For integration recipes, see the [embedding guide](EMBEDDING.md).
+For runnable host programs, see the [example index](../examples/README.md).
+For a stricter regression-style embedding check, see
+[`tests/embed_smoke.cpp`](../tests/embed_smoke.cpp).
 
 The intended flow is:
 
@@ -16,17 +19,51 @@ The intended flow is:
 6. Initialize once
 7. Call words repeatedly
 
-Each `EzRuntime` gets its own host/root environment and one environment per resolved module by default. Module environments chain to the host environment through `EzEnvironment::parent`.
-If a host wants shared global state, it can explicitly install the same host `EzEnvironment` into multiple runtimes before initialization.
+Each `EzRuntime` gets its own host/root environment and one environment per
+resolved module by default. Module environments chain to the host environment
+through `EzEnvironment::parent`. If a host wants shared global state, it can
+explicitly install the same host `EzEnvironment` into multiple runtimes before
+initialization.
 
-In the current API, prefer `EzRuntime` methods first.
-Use `rawInterpreter()` only when you need lower-level access that has not been promoted yet.
+In the current API, prefer `EzRuntime` methods first. Use `rawInterpreter()`
+only when you need lower-level access that has not been promoted yet.
+
+## Contents
+
+- [Core Types](#core-types)
+  - [`EzCompiledProgram`](#ezcompiledprogram)
+  - [`StackValue`](#stackvalue)
+  - [`EzTable`](#eztable)
+  - [`EzUserData`](#ezuserdata)
+  - [`EzEnvironment`](#ezenvironment)
+- [Errors](#errors)
+  - [`EzError`](#ezerror)
+  - [`EzException`](#ezexception)
+  - [`EzRuntimeFailure`](#ezruntimefailure)
+  - [`toEzException(...)`](#toezexception)
+  - [`EzCallFrame` and `EzError::trace`](#ezcallframe-and-ezerrortrace)
+  - [Error contract](#error-contract)
+- [Engine API](#engine-api)
+  - [`EzEngineConfig`](#ezengineconfig)
+  - [`EzEngine`](#ezengine)
+  - [`EzHostIo`](#ezhostio)
+- [Runtime API](#runtime-api)
+  - [`EzRuntimeLimits`](#ezruntimelimits)
+  - [`EzCallResult`](#ezcallresult)
+  - [`EzRuntime`](#ezruntime)
+- [Interpreter Host Hooks](#interpreter-host-hooks)
+- [Loader API](#loader-api)
+  - [Two execution paths](#two-execution-paths)
+- [Example](#example)
+- [Current gaps](#current-gaps)
+
+---
 
 ## Core Types
 
 ### `EzCompiledProgram`
 
-Declared in [EzEngine.h](/EzEngine.h).
+Declared in [EzEngine.h](../src/EzEngine.h).
 
 ```cpp
 struct EzCompiledProgram {
@@ -51,11 +88,13 @@ This is the result of `EzEngine::compile(...)`.
 Each token carries a `module` field, so a single flattened token stream still points every
 token at the file it came from.
 
-In the current implementation, this is a lightweight compiled chunk for the interpreter path.
+In the current implementation, this is a lightweight compiled chunk for both
+engines: the interpreter consumes the token stream directly, and the VM compiles
+it to bytecode on demand.
 
 ### `StackValue`
 
-Declared in [Common.h](/Common.h).
+Declared in [Common.h](../src/Common.h).
 
 ```cpp
 using StackValue = std::variant<
@@ -95,7 +134,7 @@ Notes:
 
 ### `EzTable`
 
-Declared in [Common.h](/Common.h).
+Declared in [Common.h](../src/Common.h).
 
 ```cpp
 struct EzTable {
@@ -115,7 +154,7 @@ Current language mapping:
 
 ### `EzUserData`
 
-Declared in [Common.h](/Common.h).
+Declared in [Common.h](../src/Common.h).
 
 ```cpp
 struct EzUserData {
@@ -131,7 +170,7 @@ Use userdata for opaque host-owned values like engine objects, handles, or file/
 just `handle` and `typeName` keeps working; typed helpers use `type` for exact C++ type checks
 and fall back to `typeName` for legacy values.
 
-Typed helpers declared in [Common.h](/Common.h):
+Typed helpers declared in [Common.h](../src/Common.h):
 
 ```cpp
 template <typename T>
@@ -157,7 +196,7 @@ Legacy userdata without recorded C++ type information is accepted only when an e
 
 ### `EzEnvironment`
 
-Declared in [Common.h](/Common.h).
+Declared in [Common.h](../src/Common.h).
 
 ```cpp
 struct EzEnvironment {
@@ -182,9 +221,11 @@ Current behavior:
 - `moduleEnvironment(...)` accesses one module's own binding container
 - words execute in their defining module's environment, not the caller's environment
 
+---
+
 ## Errors
 
-Declared in [src/EzError.h](/src/EzError.h).
+Declared in [src/EzError.h](../src/EzError.h).
 
 ### `EzErrorPhase`
 
@@ -250,7 +291,7 @@ single word, when errors should come back as data instead of being thrown.
 
 ### `EzRuntimeFailure`
 
-Declared in [src/EzError.h](/src/EzError.h).
+Declared in [src/EzError.h](../src/EzError.h).
 
 ```cpp
 class EzRuntimeFailure : public std::runtime_error {
@@ -356,9 +397,11 @@ throws a bare `std::runtime_error` across its boundary:
 
 The CLI renders these fields; see `ezcli::run`.
 
+---
+
 ## Engine API
 
-Declared in [EzEngine.h](/EzEngine.h).
+Declared in [EzEngine.h](../src/EzEngine.h).
 
 ### Libraries
 
@@ -446,6 +489,7 @@ public:
 
     [[nodiscard]] EzCompiledProgram compile(std::string source,
                                             std::string moduleName = "<memory>") const;
+    [[nodiscard]] EzCompiledProgram compile(const EzLoadedModule& root) const;
 
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program) const;
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
@@ -517,7 +561,7 @@ table helpers.
 
 ### `EzHostIo`
 
-Declared in [EzHostIo.h](/EzHostIo.h).
+Declared in [EzHostIo.h](../src/EzHostIo.h).
 
 ```cpp
 struct EzHostIo {
@@ -545,9 +589,12 @@ embedded runtime produces no output unless its host installs a sink.
 `stdio_host::makeHostIo(interactive)` in `std/StdIoHost.h` (shipped in
 `ezlang_cli`) returns the stdio-backed sink the `ezlang` executable uses.
 
+---
+
 ## Runtime API
 
-Declared in [EzRuntime.h](/EzRuntime.h).
+Declared in [EzRuntime.h](../src/EzRuntime.h); the limits struct is declared in
+[EzRuntimeLimits.h](../src/EzRuntimeLimits.h).
 
 ### `EzRuntimeLimits`
 
@@ -573,9 +620,10 @@ Fields:
 - `maxStringBytes`: maximum length of any single string value
 - `maxAllocationBudget`: aggregate runtime-created units per initialize/call cycle; table entries and concatenated string bytes each cost units
 
-Limits are applied before every `initialize()`, `callWord()`, and `pcallWord()`,
-and to each one-shot `EzEngine::runVm()` call. The allocation budget resets for
-each call cycle, while container and string limits apply to individual values.
+Limits are applied before every `initialize()`, `callWord()`,
+`callWordInModule()` and their protected forms, and to each one-shot
+`EzEngine::runVm()` call. The allocation budget resets for each call cycle,
+while container and string limits apply to individual values.
 When a limit is exceeded, the protected call returns a runtime `EzError` instead
 of growing without bound; `runVm()` throws the same structured `EzException`.
 
@@ -599,9 +647,12 @@ class EzRuntime {
 public:
     EzRuntime(const EzCompiledProgram& program,
               std::vector<EzNativeRegistrar> registrars = {},
-              EzRuntimeLimits limits = {});
+              EzRuntimeLimits limits = {},
+              EzHostIo hostIo = {});
 
     void initialize();
+    EzCallResult pcallRun();
+    EzCallResult pcallRun(EzHostIo hostIo);
     EzCallResult pcallInitialize();
     [[nodiscard]] bool isInitialized() const;
 
@@ -633,6 +684,8 @@ public:
                                          const std::string& expectedType = {}) const;
 
     void setRuntimeLimits(EzRuntimeLimits limits);
+    void setHostIo(EzHostIo hostIo);
+    [[nodiscard]] const EzHostIo& hostIo() const;
 
     [[nodiscard]] bool hasWord(const std::string& name) const;
     [[nodiscard]] bool hasGlobal(const std::string& name) const;
@@ -875,9 +928,11 @@ Examples:
 
 Prefer the higher-level runtime API where possible.
 
+---
+
 ## Interpreter Host Hooks
 
-Declared in [Interpreter.h](/Interpreter.h).
+Declared in [Interpreter.h](../src/Interpreter.h).
 
 These methods are most useful through `runtime.rawInterpreter()`.
 
@@ -1022,9 +1077,11 @@ budget for the entries they add, and `table-set`, `table-copy`, `table-values` a
 `table-merge` are bounded by `maxTableEntries`. Replacing an existing key allocates
 nothing.
 
+---
+
 ## Loader API
 
-Declared in [Loader.h](/D:/projects/tryit/ezlang/Loader.h).
+Declared in [src/Loader.h](../src/Loader.h).
 
 ```cpp
 struct EzLoadedModule {
@@ -1058,6 +1115,11 @@ struct EzModuleNode {
     std::vector<EzModuleImport> imports;
     size_t exportLine = 0;
     std::vector<std::string> exports;
+};
+
+struct EzModuleExport {
+    std::string moduleName;
+    std::vector<std::string> names;
 };
 
 struct EzModuleGraph {
@@ -1157,30 +1219,28 @@ Call frames:
 
 ### Two execution paths
 
-`EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm` is a
-second backend that is **not** at parity: it compiles the same tokens to a small
-opcode set and refuses anything outside it, so most programs fail on it with
-`compileToBytecode: unsupported token <TOKEN>`. Choose the interpreter for
-anything a host depends on.
+`EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm`
+compiles the same tokens to bytecode and runs them as a **one-shot** execution
+path; reusable runtimes are the interpreter path. Both engines agree on every
+script in the test suite — **38/38 scripts, 131/131 checks, 0 known gaps** — and
+`ezlang_parity_tests` fails when they diverge.
 
-What the VM does run today: literals, arithmetic, `print`, the variable forms —
-`let`, `set`, `var`, `@name`, `value ! name` — word definitions and calls,
+The VM runs literals, arithmetic, `print`, the variable forms (`let`, `set`,
+`var`, `@name`, `value ! name`), word definitions and calls,
 `if`/`else`/`endif`, `while`/`do`/`end`, `break`, `continue`, `return`, the six
 comparisons, the stack shufflers, table literals and accessors, block frames,
-and the host's native words, with the interpreter's rules for all of them (a frame per call, `let` refusing a
-rebind, `set` reaching only a local it can see, globals only through their
-explicit syntax, arity checked at the call site, a call-depth limit).
+and the host's native words. It follows the interpreter's rules for all of them:
+a frame per call, `let` refusing a rebind, `set` reaching only a local it can
+see, globals only through their explicit syntax, arity checked at the call site,
+and a call-depth limit.
 
-Three divergences are known and recorded in `tests/parity_tests.cpp` rather than
-hidden: a word defined inside a call is lexical in the interpreter but
-module-wide on the VM; the VM decides at compile time whether a bare name is a
-call or a local read, so a local and a word cannot share a name there; and a
-block has a frame of its own in the interpreter but not on the VM, so a `let` in
-a loop body starts fresh each iteration only in the interpreter.
+Two features remain interpreter-only: `const` declarations and the `trace`
+debug word. The VM refuses them with
+`compileToBytecode: unsupported token <TOKEN>`, and neither is part of the
+parity scripts.
 
-`tests/parity_tests.cpp` runs every script in `tests/` on both and compares the
-output or the failure, and it fails when the two disagree in a way not recorded
-in its gap list. Read that test for the current number rather than assuming.
+`tests/parity_tests.cpp` runs every script in `tests/` on both engines and
+compares the observable result, so any disagreement fails the suite.
 
 Word scope:
 
@@ -1199,7 +1259,7 @@ Word scope:
   which is why a captured name is "unknown" rather than stale
 - top-level definitions are collected before the program runs, so a word may
   call one defined further down the file; redefining a top-level word replaces
-  it and warns on stderr, naming both definitions
+  it, and the last definition wins silently
 
 Variable lookup precedence, highest first:
 
@@ -1250,6 +1310,8 @@ EzEngine engine(EzEngineConfig{
 });
 ```
 
+---
+
 ## Example
 
 ```cpp
@@ -1298,7 +1360,9 @@ runtimeA.setGlobalEnvironment(sharedEnv);
 runtimeB.setGlobalEnvironment(sharedEnv);
 ```
 
-## Current Gaps
+---
+
+## Current gaps
 
 These APIs are usable now, but still evolving.
 
@@ -1306,5 +1370,10 @@ Areas likely to expand next:
 
 - qualified module access and richer module tooling
 - per-module execution budgets (limits are currently per runtime, not per module)
-- VM parity for module environments and explicit imports/exports
-- stronger VM parity for the embedding path
+- VM support for the remaining interpreter-only features: `const` declarations
+  and the `trace` debug word
+- a reusable VM runtime alongside the interpreter path (the VM is one-shot)
+- bytecode caching for reusable compiled programs
+
+For the full milestone plan, see [`ROADMAP.md`](../ROADMAP.md). For the
+historical v1 verification, see [`V1_READINESS.md`](V1_READINESS.md).

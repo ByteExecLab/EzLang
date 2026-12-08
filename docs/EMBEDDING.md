@@ -1,8 +1,30 @@
 # Embedding guide
 
-EzLang's host boundary is `EzEngine` + `EzRuntime`: compile a reusable `EzCompiledProgram`, create a runtime, register capabilities, initialize once, and call words as needed. The interpreter is the reference embedding backend; the VM is a one-shot execution path that agrees with it on every script in `tests/` (parity: 38/38, no recorded gaps).
+**Status:** current for v1.0.0 · [Docs index](README.md) · [API reference](API.md) · [Examples](../examples/README.md)
 
-## 0. What to link
+EzLang's host boundary is `EzEngine` + `EzRuntime`: compile a reusable
+`EzCompiledProgram`, create a runtime, register capabilities, initialize once,
+and call words as needed. The interpreter is the reference embedding backend;
+the VM is a one-shot execution path that agrees with it on every script in
+`tests/` (parity: 38/38, no recorded gaps). Two interpreter-only features,
+`const` declarations and the `trace` debug word, are outside the parity suite.
+
+## Contents
+
+1. [What to link](#1-what-to-link)
+2. [Host I/O: the engine is silent by default](#2-host-io-the-engine-is-silent-by-default)
+3. [Minimal host](#3-minimal-host)
+4. [Host functions and values](#4-host-functions-and-values)
+5. [Error handling](#5-error-handling)
+6. [Sandboxing and cancellation](#6-sandboxing-and-cancellation)
+7. [Environments and sharing](#7-environments-and-sharing)
+8. [Call frames](#8-call-frames)
+9. [Modules without filesystem access](#9-modules-without-filesystem-access)
+10. [Build and test the examples](#10-build-and-test-the-examples)
+
+---
+
+## 1. What to link
 
 The build produces two libraries, and the split is the point:
 
@@ -15,11 +37,13 @@ The build produces two libraries, and the split is the point:
 
 - **source text** — `engine.compile(source, moduleName)`, or an `EzImportResolver` for imports;
 - **capabilities** — `EzNativeRegistrar`s, for example your own I/O words;
-- **text I/O** — an `EzHostIo` sink (see section 1).
+- **text I/O** — an `EzHostIo` sink (see section 2).
 
 The `ezlang` binary is `src/main.cpp` (a two-line forwarder) plus `ezlang_cli`. Nothing in the engine depends on the CLI, so an embedder can link `ezlang_core` alone. The core registers no I/O words at all: `PRINT` and `TRACE` go through the sink, and `sys-read-*` / `sys-write*` are registered by `registerStdIo` from `std/StdIo.cpp` in `ezlang_cli`.
 
-## 1. Host I/O: the engine is silent by default
+---
+
+## 2. Host I/O: the engine is silent by default
 
 PRINT, TRACE and the `sys-write*` / `sys-read-*` words go through `EzHostIo`:
 
@@ -50,7 +74,9 @@ runtime.setHostIo(io);   // before initialize()
 
 `sys-read-line`, `sys-read-int` and `sys-read-float` are only registered by `registerStdIo` (from `std/StdIo.h`, which lives in `ezlang_cli`); they call the sink's `readLine` and push `nil` at end of input. A host that wants input without the CLI registers its own words against its own source.
 
-## 2. Minimal host
+---
+
+## 3. Minimal host
 
 Include `EzEngine.h` and `EzRuntime.h`, then link `ezlang_core`.
 
@@ -111,7 +137,9 @@ A program can be compiled once and used to construct multiple independent runtim
 
 For the complete version with host functions and error handling, see [`embed_basic.cpp`](../examples/embed_basic.cpp).
 
-## 3. Host functions and values
+---
+
+## 4. Host functions and values
 
 Prefer `registerHostFunction(name, arity, callback)` for ordinary native functions. Arguments arrive left-to-right as `std::vector<StackValue>`; returned values are pushed in vector order.
 
@@ -146,7 +174,9 @@ See [`embed_values.cpp`](../examples/embed_values.cpp).
 
 Use `registerNativeWord(...)` only when direct `Interpreter`/stack access is necessary. Native words are host capabilities available to every script module.
 
-## 4. Error handling
+---
+
+## 5. Error handling
 
 - `compile(...)`, `initialize()`, `callWord(...)`, and `callWordInModule(...)` use throwing APIs; catch `EzException` for structured script failures.
 - `pcallInitialize()`, `pcallWord(...)`, and `pcallWordInModule(...)` return `EzCallResult` and are preferable at an untrusted-plugin boundary.
@@ -157,7 +187,9 @@ The host still owns policy: report the error, disable the plugin, retry with dif
 
 See [`embed_sandbox.cpp`](../examples/embed_sandbox.cpp).
 
-## 5. Sandboxing and cancellation
+---
+
+## 6. Sandboxing and cancellation
 
 `EzRuntimeLimits` controls instruction count, nested word depth, stack depth, individual table size, individual string size, and aggregate allocation per call cycle.
 
@@ -177,7 +209,9 @@ Instruction and allocation counters reset before each initialize/call cycle. Can
 
 Resource limits do not automatically restrict host functions. Expose only the natives and userdata operations the script should be allowed to use. EzLang's embedded resolver performs no implicit disk access, and `ezlang_core` includes no `<filesystem>` at all; filesystem resolution is installed explicitly by the CLI.
 
-## 6. Environments and sharing
+---
+
+## 7. Environments and sharing
 
 Each runtime has a host/root `EzEnvironment` and one environment per module, with each module environment's `parent` pointing at the host environment.
 
@@ -192,7 +226,9 @@ Unqualified host calls (`callWord(...)`, `pcallWord(...)`) always start from the
 
 Two runtimes are isolated by default. To intentionally share host state, create one `shared_ptr<EzEnvironment>` and install it into both runtimes **before** initialization. Module-private bindings are not shared by that operation.
 
-## 7. Call frames
+---
+
+## 8. Call frames
 
 Every word call runs in a frame of its own. Locals bound by `let`/`set` belong
 to the call that ran them, so calling a word twice gives two separate `x`, a
@@ -238,7 +274,9 @@ program without being able to modify it. `frameDepth()` counts frames including
 the top level, which makes it the check for "did this call clean up after
 itself".
 
-## 8. Modules without filesystem access
+---
+
+## 9. Modules without filesystem access
 
 The engine has no file access of its own. `engine.compile(source, "script.ez")`
 takes source text you already have, and every `#"path"` or `import { ... } from
@@ -272,7 +310,9 @@ auto result = runtime.pcallWordInModule("counter.ez", "reads");
 
 See [`embed_modules.cpp`](../examples/embed_modules.cpp).
 
-## 9. Build and test the examples
+---
+
+## 10. Build and test the examples
 
 ```bash
 cmake -S . -B build -DEZLANG_BUILD_EXAMPLES=ON
@@ -282,4 +322,6 @@ ctest --test-dir build -C Release --output-on-failure
 
 Examples are built as `ezlang_embed_basic`, `ezlang_embed_modules`, `ezlang_embed_sandbox`, and `ezlang_embed_values`. When smoke tests are enabled, the examples are also registered with CTest, so mistakes in the documentation's runnable programs fail the suite.
 
-For declarations and detailed method behavior, see the [API reference](API.md).
+For declarations and detailed method behavior, see the
+[API reference](API.md). For the documentation index, see
+[`docs/README.md`](README.md).

@@ -1,11 +1,18 @@
 # EzLang v1 readiness
 
+**Status:** historical record of the v1.0.0 release · [Docs index](README.md) ·
+[API reference](API.md) · [Changelog](../CHANGELOG.md)
+
+This page is the verification record for v1.0.0. It documents the blockers that
+existed before the release and the checks that closed them; it is not a current
+roadmap. For what ships today, start at the [documentation index](README.md).
+
 What stood between the tree at `25d4b62` and a v1 release, checked against the
 code rather than against the roadmap's checkboxes. Every blocker below was
 reproduced on `devel`; each fix is recorded next to it, and the release todo is
 checked off at the end.
 
-Status: **v1.0.0.** B1-B4 are closed and every item in the release todo below is
+Result: **v1.0.0.** B1-B4 are closed and every item in the release todo below is
 done.
 
 ---

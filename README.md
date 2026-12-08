@@ -130,6 +130,7 @@ interpreter and `--vm`. Tests and the parity suite are covered in
 
 | Document | Contents |
 | --- | --- |
+| [`docs/README.md`](docs/README.md) | Documentation index and reading paths |
 | [`docs/API.md`](docs/API.md) | Host API reference: every public type and call |
 | [`docs/EMBEDDING.md`](docs/EMBEDDING.md) | Embedding guide, limits, modules, and userdata |
 | [`ROADMAP.md`](ROADMAP.md) | Milestones, design decisions, and future work |
