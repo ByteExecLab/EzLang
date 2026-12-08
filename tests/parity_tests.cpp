@@ -207,22 +207,11 @@ namespace {
      * The gaps that existed when this test was written.
      *
      * A script named here is expected to disagree; it is not a pass, it is a
-     * counted debt. Close one by fixing the VM and deleting its line.
+     * counted debt. Close one by fixing the VM and deleting its line. There are
+     * none right now: every script under tests/ agrees on both engines.
      */
     const std::map<std::string, std::string>& knownVmGaps() {
-        static const std::map<std::string, std::string> gaps = {
-            // A block gets a frame of its own in the interpreter, so a `let`
-            // inside a loop body starts fresh each time round; the VM has one
-            // frame per call, so the second iteration rebinds.
-            // A word defined inside a call is lexical there; the VM still
-            // registers every definition as module-wide, so `greet` stays the
-            // nested one after the call returns.
-            {"lexical_words.ez", "behaviour"},
-
-            {"module_environments.ez", "behaviour"},
-
-
-        };
+        static const std::map<std::string, std::string> gaps = {};
         return gaps;
     }
 
@@ -235,7 +224,16 @@ namespace {
     std::vector<fs::path> scripts() {
         std::vector<fs::path> found;
 
+        // The build directory can live anywhere - a host's scratch folder, a
+        // CI workspace - so walking up from the working directory is only the
+        // fallback. The source tree this binary was compiled from is the one
+        // place the tests folder is guaranteed to be.
         fs::path dir = fs::current_path();
+#ifdef EZLANG_SOURCE_DIR
+        if (fs::is_directory(fs::path(EZLANG_SOURCE_DIR) / "tests")) {
+            dir = fs::path(EZLANG_SOURCE_DIR);
+        }
+#endif
         for (int up = 0; up < 6; ++up) {
             const fs::path candidate = dir / "tests";
             if (fs::is_directory(candidate)) {

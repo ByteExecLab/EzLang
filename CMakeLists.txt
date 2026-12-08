@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.31)
-project(ezlang)
+project(ezlang VERSION 1.0.0)
 
 set(CMAKE_CXX_STANDARD 20)
 
@@ -34,6 +34,7 @@ set(EZLANG_CORE_SOURCES
         src/vm.cpp
         src/vm.h
         # Engine boundary
+        src/EzRuntimeLimits.h
         src/EzEngine.cpp
         src/EzEngine.h
         src/EzRuntime.cpp
@@ -59,6 +60,7 @@ add_library(ezlang_cli STATIC
         std/platform_io.h
         std/platform_io.cpp)
 target_link_libraries(ezlang_cli PUBLIC ezlang_core)
+target_compile_definitions(ezlang_cli PRIVATE EZLANG_VERSION="${PROJECT_VERSION}")
 # "std/StdIo.h" is how the CLI and the tests include the std words, so the
 # repository root has to be reachable as well as src/.
 target_include_directories(ezlang_cli PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -121,6 +123,11 @@ if (EZLANG_BUILD_SMOKE_TESTS)
     # so both engines need the same native words registered.
     add_executable(ezlang_parity_tests tests/parity_tests.cpp)
     target_link_libraries(ezlang_parity_tests PRIVATE ezlang_cli)
+    # The scripts it runs live in the source tree, which may be nowhere near
+    # the build directory: tell the test where they are instead of hoping it
+    # can walk up to them.
+    target_compile_definitions(ezlang_parity_tests PRIVATE
+            EZLANG_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
     add_test(NAME ezlang_parity_tests COMMAND ezlang_parity_tests)
 endif ()

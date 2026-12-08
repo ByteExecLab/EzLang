@@ -4,6 +4,7 @@
 
 #include "EzError.h"
 #include "compiler.h"
+#include "WhileSyntax.h"
 
 #include <stdexcept>
 #include <string>
@@ -65,6 +66,16 @@ namespace {
     /** Where each name was first defined, so a header can find its own site. */
     std::unordered_map<std::string, std::size_t> firstSiteByName;
 
+    /**
+     * Names that have a definition nested inside a call.
+     *
+     * A call to one of these cannot be bound when the program is compiled: the
+     * interpreter looks in the running call's word table first, and a nested
+     * definition only exists while that call is running. The bytecode keeps
+     * the name and resolves it at run time.
+     */
+    std::unordered_set<std::string> namesWithNested;
+
     /** Where the running word's own frame was opened, innermost last. */
     std::vector<std::size_t> wordFrames;
 
@@ -88,7 +99,8 @@ namespace {
                      const std::unordered_set<std::string>& globalsElsewhere,
                      std::vector<LoopPatch>& loops,
                      int wordDepth,
-                     int blockDepth);
+                     int blockDepth,
+                     std::size_t tokenOffset = 0);
 
     /**
      * Finds the index of the `end` that closes the block starting at `from`.
@@ -237,7 +249,9 @@ namespace {
 }
 
 BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
-                                            const std::vector<std::string> &nativeNames) {
+                                            const std::vector<std::string> &nativeNames,
+                                            const std::vector<EzModuleLink>& moduleImports,
+                                            const std::vector<EzModuleExport>& moduleExports) {
     BytecodeProgram program;
     std::unordered_map<std::string, int32_t> nameConstants;
 
@@ -275,11 +289,23 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     //
     std::unordered_map<std::string, int32_t> words;
 
+    namesWithNested.clear();
+
+    // A word body is a lexical scope, so a definition inside one is found by
+    // the calls that run while it is open, not by the module. The token stream
+    // already nests, so a stack of open word ends gives each header its depth.
+    std::vector<std::size_t> openWordEnds;
+    std::vector<int32_t> openWordSites;
     for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
+        while (!openWordEnds.empty() && i >= openWordEnds.back()) {
+            openWordEnds.pop_back();
+            openWordSites.pop_back();
+        }
         if (tokens[i].type != TokenType::WORD || tokens[i + 1].type != TokenType::IDENTIFIER) {
             continue;
         }
         const auto& name = std::get<std::string>(tokens[i + 1].value);
+        const int depth = static_cast<int>(openWordSites.size());
         const auto site = WordSite{
             .index = static_cast<int32_t>(program.words.size()),
             .module = tokens[i].module,
@@ -291,17 +317,31 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
         // and each header has to compile its own body into its own entry.
         program.words.push_back(BytecodeWord{
             .name = name,
+            .nestingDepth = depth,
             .module = moduleIndex(program, tokens[i].module)
         });
-        firstSiteByName.emplace(name, wordSites.size() - 1);
+        const bool nested = depth > 0;
+        program.nestedWords.push_back(nested);
 
-        if (!words.contains(name)) {
-            words.emplace(name, site.index);
+        if (nested) {
+            // A nested definition is not a module word. Its name still has to
+            // be resolved at run time, because the call that can see it is the
+            // call that defined it.
+            namesWithNested.insert(name);
+        } else {
+            firstSiteByName.emplace(name, wordSites.size() - 1);
+
+            if (!words.contains(name)) {
+                words.emplace(name, site.index);
+            }
+
+            if (!program.modules.empty() && tokens[i].module != program.modules.front()) {
+                wordsElsewhere.insert(name);
+            }
         }
 
-        if (!program.modules.empty() && tokens[i].module != program.modules.front()) {
-            wordsElsewhere.insert(name);
-        }
+        openWordEnds.push_back(matchingEnd(tokens, i));
+        openWordSites.push_back(site.index);
     }
 
     // A call written in a module that defines the name itself is bound to that
@@ -313,11 +353,11 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     // are collected here: leaving every imported word to run time would bind
     // nothing, and the bytecode would stop saying what it means.
     std::unordered_map<std::string, int32_t> ambiguous;
-    for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
-        if (tokens[i].type != TokenType::WORD || tokens[i + 1].type != TokenType::IDENTIFIER) {
+    for (const auto& site : wordSites) {
+        if (program.nestedWords[static_cast<std::size_t>(site.index)]) {
             continue;
         }
-        const auto& name = std::get<std::string>(tokens[i + 1].value);
+        const std::string& name = program.words[static_cast<std::size_t>(site.index)].name;
         if (!ambiguous.contains(name) && !firstSiteByName.contains(name)) {
             continue;
         }
@@ -325,9 +365,8 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
             words.erase(name);
             continue;
         }
-        const WordSite& site = wordSites[firstSiteByName.at(name)];
-        const bool sameModule = site.module == tokens[i].module;
-        if (sameModule) {
+        const WordSite& first = wordSites[firstSiteByName.at(name)];
+        if (first.module == site.module) {
             words[name] = site.index;
         } else {
             words.erase(name);
@@ -370,6 +409,9 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     // definition has to be reachable by name at run time. The VM picks the
     // running module's own definition where there is one.
     for (const auto& site : wordSites) {
+        if (program.nestedWords[static_cast<std::size_t>(site.index)]) {
+            continue;
+        }
         const std::string& name = program.words[static_cast<std::size_t>(site.index)].name;
         program.namedWords.emplace(name, site.index);
     }
@@ -379,6 +421,9 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     for (const auto& [name, index] : ambiguous) {
         (void) index;
         for (const auto& site : wordSites) {
+            if (program.nestedWords[static_cast<std::size_t>(site.index)]) {
+                continue;
+            }
             if (program.words[static_cast<std::size_t>(site.index)].name == name) {
                 program.wordDefinitions[name].push_back(site.index);
             }
@@ -389,6 +434,8 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     program.code.emplace_back(OpCode::HLT);
     program.tokenIndex.push_back(0);
     program.tokens = tokens;
+    program.moduleImports = moduleImports;
+    program.moduleExports = moduleExports;
     return program;
 }
 
@@ -403,7 +450,8 @@ namespace {
                      const std::unordered_set<std::string>& globalsElsewhere,
                      std::vector<LoopPatch>& loops,
                      int wordDepth,
-                     int blockDepth) {
+                     int blockDepth,
+                     const std::size_t tokenOffset) {
         // Each instruction remembers which token produced it, so the VM can
         // report a failure at the source position instead of only an opcode
         // name.
@@ -445,8 +493,23 @@ namespace {
                 break;
             }
             case TokenType::BOOL_LITERAL: {
-                int v = std::get<bool>(token.value);
-                emit(Instruction(OpCode::PUSH_BOOL, v), tokenIndex);
+                // `true` and `false` are the integers 1 and 0 throughout the
+                // language. The tokenizer stores the value as an int, the
+                // interpreter pushes it unchanged, and the VM pushes the same
+                // int: a real boolean here would print `true`/`false` and would
+                // not take part in arithmetic the way the interpreter's does.
+                int value = 0;
+                if (const auto* flag = std::get_if<bool>(&token.value)) {
+                    value = *flag ? 1 : 0;
+                } else {
+                    value = std::get<int>(token.value) != 0 ? 1 : 0;
+                }
+
+                emit(Instruction(OpCode::PUSH_INT, value), tokenIndex);
+                break;
+            }
+            case TokenType::NIL_LITERAL: {
+                emit(Instruction(OpCode::PUSH_NIL, 0), tokenIndex);
                 break;
             }
             case TokenType::STR_LITERAL: {
@@ -533,6 +596,12 @@ namespace {
             case TokenType::OVER: emit(Instruction(OpCode::OVER), tokenIndex); break;
             case TokenType::TUCK: emit(Instruction(OpCode::TUCK), tokenIndex); break;
             case TokenType::NIP:  emit(Instruction(OpCode::NIP), tokenIndex); break;
+            // `?` is the interpreter's zero-check: 1 when the value is
+            // zero-like, 0 otherwise.
+            case TokenType::ZERO_CHECK: emit(Instruction(OpCode::ZERO_CHECK), tokenIndex); break;
+            case TokenType::AND: emit(Instruction(OpCode::AND), tokenIndex); break;
+            case TokenType::OR:  emit(Instruction(OpCode::OR), tokenIndex); break;
+            case TokenType::NOT: emit(Instruction(OpCode::NOT), tokenIndex); break;
             case TokenType::SUB: {
                 emit(Instruction(OpCode::SUB), tokenIndex);
                 break;
@@ -598,7 +667,7 @@ namespace {
                 const std::size_t ifBodyStart = program.code.size();
                 compileInto(program, ifBranch, nameConstants, words, natives, wordsElsewhere,
                             globalsHere, globalsElsewhere, loops, wordDepth,
-                            blockDepth + 1);
+                            blockDepth + 1, tokenOffset);
                 for (std::size_t i = ifBodyStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += tokenIndex + 1;
                 }
@@ -621,7 +690,7 @@ namespace {
                 const std::size_t firstInstruction = program.code.size();
                 compileInto(program, elseBranch, nameConstants, words, natives, wordsElsewhere,
                             globalsHere, globalsElsewhere, loops, wordDepth,
-                            blockDepth + 1);
+                            blockDepth + 1, tokenOffset);
                 for (std::size_t i = firstInstruction; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += elseStart;
                 }
@@ -651,21 +720,29 @@ namespace {
                 tokenIndex = branches.endToken; // the `endif` is not a statement
                 break;
             }
-            // `cond while ... do ... end`: the condition is compiled once and
-            // tested again each time round, so its first instruction is kept
-            // and the loop jumps back to it.
             case TokenType::WHILE: {
-                const auto loop = findWhileParts(tokens, tokenIndex);
+                const auto loop = findWhileSyntax(tokens, tokenIndex);
+                if (loop.doToken == tokens.size() || loop.endToken == tokens.size()) {
+                    throw std::runtime_error("compileToBytecode: unterminated while loop");
+                }
+                const std::size_t conditionTokenStart =
+                    loop.conditionFirst ? loop.conditionStart : tokenIndex + 1;
+                const std::size_t conditionTokenEnd =
+                    loop.conditionFirst ? tokenIndex : loop.doToken;
+                const std::size_t bodyTokenStart =
+                    loop.conditionFirst ? tokenIndex + 1 : loop.doToken + 1;
+                const std::size_t bodyTokenEnd =
+                    loop.conditionFirst ? loop.doToken : loop.endToken;
 
                 const std::size_t conditionStart = program.code.size();
                 const std::vector<Token> condition(
-                    tokens.begin() + static_cast<long>(tokenIndex + 1),
-                    tokens.begin() + static_cast<long>(loop.doToken));
+                    tokens.begin() + static_cast<long>(conditionTokenStart),
+                    tokens.begin() + static_cast<long>(conditionTokenEnd));
                 compileInto(program, condition, nameConstants, words, natives, wordsElsewhere,
                             globalsHere, globalsElsewhere, loops, wordDepth,
-                            blockDepth);
+                            blockDepth, tokenOffset);
                 for (std::size_t i = conditionStart; i < program.code.size(); ++i) {
-                    program.tokenIndex[i] += tokenIndex + 1;
+                    program.tokenIndex[i] += conditionTokenStart;
                 }
 
                 const std::size_t exitJump = program.code.size();
@@ -687,13 +764,13 @@ namespace {
 
                 const std::size_t bodyStart = program.code.size();
                 const std::vector<Token> body(
-                    tokens.begin() + static_cast<long>(loop.doToken + 1),
-                    tokens.begin() + static_cast<long>(loop.endToken));
+                    tokens.begin() + static_cast<long>(bodyTokenStart),
+                    tokens.begin() + static_cast<long>(bodyTokenEnd));
                 compileInto(program, body, nameConstants, words, natives, wordsElsewhere,
                             globalsHere, globalsElsewhere, loops, wordDepth,
-                            blockDepth + 1);
+                            blockDepth + 1, tokenOffset);
                 for (std::size_t i = bodyStart; i < program.code.size(); ++i) {
-                    program.tokenIndex[i] += loop.doToken + 1;
+                    program.tokenIndex[i] += bodyTokenStart;
                 }
                 loops.pop_back();
 
@@ -774,7 +851,7 @@ namespace {
                 // them apart.
                 int32_t wordIndex = -1;
                 for (const auto& site : wordSites) {
-                    if (site.module != token.module || site.header != tokenIndex) {
+                    if (site.module != token.module || site.header != tokenOffset + tokenIndex) {
                         continue;
                     }
                     wordIndex = site.index;
@@ -789,6 +866,15 @@ namespace {
                     });
                 }
                 program.words[static_cast<std::size_t>(wordIndex)].arity = arity;
+                program.words[static_cast<std::size_t>(wordIndex)].nestingDepth = wordDepth;
+                program.nestedWords[static_cast<std::size_t>(wordIndex)] = wordDepth > 0;
+
+                // A nested definition is bound when the call reaches it, in
+                // that call's own word table. The interpreter does the same, so
+                // the word is visible to the call and gone when it returns.
+                if (wordDepth > 0) {
+                    emit(Instruction(OpCode::WORD_DEF, wordIndex, nameConstant(name)), tokenIndex);
+                }
 
                 // Skip the body while walking the program: a definition is not
                 // a statement. Patched once the body's length is known.
@@ -812,7 +898,8 @@ namespace {
                 const std::size_t firstInstruction = program.code.size();
                 std::vector<LoopPatch> wordLoops; // a body starts outside any loop
                 compileInto(program, bodyTokens, nameConstants, words, natives, wordsElsewhere,
-                            globalsHere, globalsElsewhere, wordLoops, wordDepth + 1, 0);
+                            globalsHere, globalsElsewhere, wordLoops, wordDepth + 1, 0,
+                            tokenOffset + tokenIndex + 3);
 
                 // Every body ends with a return, so a call can never fall out of
                 // the end of its own body into the code that follows.
@@ -958,8 +1045,20 @@ namespace {
                 emit(Instruction(OpCode::STRUCT_SET), tokenIndex);
                 break;
 
+            case TokenType::STRUCT_ACCESS:
+                emit(Instruction(OpCode::STRUCT_ACCESS), tokenIndex);
+                break;
+
             case TokenType::IDENTIFIER: {
                 const auto& name = std::get<std::string>(token.value);
+                // A name some call defines lexically can shadow a module word
+                // while that call runs, so the bytecode cannot bind it where it
+                // is written. It keeps the name and the VM looks in the open
+                // calls first, as the interpreter does.
+                if (namesWithNested.contains(name)) {
+                    emit(Instruction(OpCode::CALL, 0, nameConstant(name)), tokenIndex);
+                    break;
+                }
                 if (const auto word = words.find(name); word != words.end()) {
                     emit(Instruction(OpCode::CALL, word->second), tokenIndex);
                     break;

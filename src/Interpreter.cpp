@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <functional>
-#include <iostream>
 #include <map>
 #include <sstream>
 #include <utility>
@@ -12,6 +11,7 @@
 
 #include "EzError.h"
 #include "Utils.h"
+#include "WhileSyntax.h"
 
 namespace {
     EzEnvironmentPtr findEnvironmentWithBinding(const EzEnvironmentPtr& env, const std::string& name) {
@@ -1180,21 +1180,30 @@ void Interpreter::executeIf() {
 }
 
 void Interpreter::executeWhile() {
-    // The body's frame is entered where the `while` is written.
+    const std::size_t whileIndex = m_pos;
     const Token whileOpener = m_tokens[m_pos];
-    consume(TokenType::WHILE, "[ERROR]: Expected WHILE operation");
+    const EzWhileSyntax loop = findWhileSyntax(m_tokens, whileIndex);
+    const std::size_t conditionStart = loop.conditionFirst ? loop.conditionStart : whileIndex + 1;
+    const std::size_t conditionEnd = loop.conditionFirst ? whileIndex : loop.doToken;
+    const std::size_t bodyStart = loop.conditionFirst ? whileIndex + 1 : loop.doToken + 1;
+    const std::size_t bodyEnd = loop.conditionFirst ? loop.doToken : loop.endToken;
 
-    const std::vector<Token> conditionTokens = collectUntil(TokenType::DO);
-    consume(TokenType::DO, "[ERROR]: Expected DO after WHILE condition");
-
-    const std::vector<Token> bodyTokens = collectBlockUntilEnd();
-    // consume(TokenType::END, "[ERROR]: Expected END after WHILE block");
+    std::vector<Token> conditionTokens(
+        m_tokens.begin() + static_cast<std::ptrdiff_t>(conditionStart),
+        m_tokens.begin() + static_cast<std::ptrdiff_t>(conditionEnd));
+    std::vector<Token> bodyTokens(
+        m_tokens.begin() + static_cast<std::ptrdiff_t>(bodyStart),
+        m_tokens.begin() + static_cast<std::ptrdiff_t>(bodyEnd));
+    m_pos = loop.endToken + 1;
 
     // Save outer signal so we don't leak inner loop control outwards
     m_controlSignal = ControlSignal::None;
 
     while (true) {
-        // Evaluate condition
+        // Evaluate condition. A condition that leaves nothing behind is a
+        // mistake, not an empty stack to read: say so, rather than blame the
+        // loop, which is what a reader would otherwise go looking in.
+        const std::size_t before = m_stack.size();
         ControlSignal condSig = executeBlock(conditionTokens);
         if (condSig == ControlSignal::Return) {
             // RETURN inside condition is weird, but we propagate
@@ -1205,7 +1214,7 @@ void Interpreter::executeWhile() {
             throw std::runtime_error("[ERROR]: 'break' or 'continue' used inside WHILE condition");
         }
 
-        if (m_stack.empty()) {
+        if (m_stack.size() == before) {
             throw std::runtime_error("[ERROR]: WHILE condition stack underflow");
         }
 
@@ -1449,14 +1458,8 @@ void Interpreter::executeWordDefinition() {
     }
 
     // At the top level it belongs to the module. Redefining is allowed and the
-    // last definition wins, but a program that defines the same word twice in
-    // one module is usually a mistake, so the earlier one is named.
-    if (const auto previous = module->words.find(name); previous != module->words.end()) {
-        std::cerr << "[WARNING]: word '" << name << "' redefined at " << def.moduleName
-                  << ":" << def.line << ":" << def.column
-                  << ", replacing the definition at line " << previous->second.line << "\n";
-    }
-
+    // last definition wins; the engine stays silent, so the host decides
+    // whether to warn.
     module->words[name] = std::move(def);
 }
 
@@ -3064,11 +3067,5 @@ Interpreter::CallScope::~CallScope() {
         m_interpreter.m_callStack.pop_back();
     }
 }
-
-void Interpreter::printRuntimeErrorContext(const size_t line, const size_t column) const {
-    // Errors belong to the host's error sink, never to script output.
-    std::cerr << buildRuntimeErrorContext(line, column);
-}
-
 
 

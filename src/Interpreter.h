@@ -18,6 +18,7 @@
 #include "Tokenizer.h"
 
 class Interpreter;
+class VM;
 
 /**
  * @enum ControlSignal
@@ -222,6 +223,10 @@ struct Frame {
 };
 
 class Interpreter {
+    // The VM runs native words against an interpreter, and shares its
+    // allocation budget so a script cannot spend one budget twice.
+    friend class VM;
+
 public:
     /**
      * Constructs an Interpreter object with a vector of tokens.
@@ -2113,55 +2118,6 @@ private:
      *         or whether a loop requests `break` or `continue`.
      */
     ControlSignal executeSingleToken();
-
-    /**
-     * @brief Displays a highlighted snippet of source code around a runtime error location.
-     *
-     * This helper function is used by the interpreter's exception reporting system
-     * to show the problematic line of source code and visually mark the exact column
-     * where the execution error occurred. It prints:
-     *
-     *  1. The full line of code that contains the error
-     *  2. A caret (`^`) positioned under the failing column index
-     *
-     * This makes debugging significantly easier for the user by pointing directly
-     * to the source location that triggered the failure.
-     *
-     * ### Example Output
-     * ```
-     *   10  5 3 / print
-     *              ^
-     * ```
-     *
-     * ### Parameters
-     * @param line   The one-based line number where the error occurred.
-     *               It must correspond to the `Token.line` value of the
-     *               token that caused the runtime failure.
-     *
-     * @param column The one-based column index of the character associated
-     *               with the failing token. It must correspond to the
-     *               `Token.column` value.
-     *
-     * ### Behavior Notes
-     * - If the requested line does not exist in the stored source text,
-     *   the function prints: `<<unable to display source context>>`
-     * - Tabs are not expanded; caret alignment is based on raw characters.
-     * - This function only prints context; it does not throw or terminate execution.
-     *
-     * ### Usage Context
-     * Typically invoked inside exception handling, e.g.:
-     * ```
-     * catch (const std::runtime_error& e) {
-     *     std::cerr << e.what() << "\n";
-     *     printRuntimeErrorContext(tok.line, tok.column);
-     * }
-     * ```
-     *
-     * ### Output Stream
-     * The snippet goes to `std::cerr`, the host's error channel, so it never
-     * interferes with script output on the host's EzHostIo sink.
-     */
-    void printRuntimeErrorContext(size_t line , size_t column) const;
 
     /**
      * @brief Ensures that the interpreter's stack contains the minimum required number of values.

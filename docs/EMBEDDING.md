@@ -1,6 +1,6 @@
 # Embedding guide
 
-EzLang's host boundary is `EzEngine` + `EzRuntime`: compile a reusable `EzCompiledProgram`, create a runtime, register capabilities, initialize once, and call words as needed. The interpreter is the reference embedding backend; the VM is a separate one-shot execution path and does not yet have full module-environment parity.
+EzLang's host boundary is `EzEngine` + `EzRuntime`: compile a reusable `EzCompiledProgram`, create a runtime, register capabilities, initialize once, and call words as needed. The interpreter is the reference embedding backend; the VM is a one-shot execution path that agrees with it on every script in `tests/` (parity: 38/38, no recorded gaps).
 
 ## 0. What to link
 
@@ -17,7 +17,7 @@ The build produces two libraries, and the split is the point:
 - **capabilities** — `EzNativeRegistrar`s, for example your own I/O words;
 - **text I/O** — an `EzHostIo` sink (see section 1).
 
-The `ezlang` binary is `src/main.cpp` (a two-line forwarder) plus `ezlang_cli`. Nothing in the engine depends on the CLI, so an embedder can link `ezlang_core` alone.
+The `ezlang` binary is `src/main.cpp` (a two-line forwarder) plus `ezlang_cli`. Nothing in the engine depends on the CLI, so an embedder can link `ezlang_core` alone. The core registers no I/O words at all: `PRINT` and `TRACE` go through the sink, and `sys-read-*` / `sys-write*` are registered by `registerStdIo` from `std/StdIo.cpp` in `ezlang_cli`.
 
 ## 1. Host I/O: the engine is silent by default
 

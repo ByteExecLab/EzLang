@@ -635,11 +635,11 @@ ok
         EzEngine engine;
 
         // This needs a token the VM really cannot compile, and that list keeps
-        // shrinking: `swap` went, then `[ 1 ]`. `.foo` is the one left - struct
-        // access, which the tokenizer gives its own token. The test is about
-        // how a compile failure is reported, so it must keep failing for the
-        // reason it names: check the message, not just that it failed.
-        const auto program = engine.compile("x .foo", "vm.ez");
+        // shrinking: `swap` went, then `[ 1 ]`, then `.foo` - struct access,
+        // which now has its own opcode. `trace` is still unsupported. The test
+        // is about how a compile failure is reported, so it must keep failing
+        // for the reason it names: check the message, not just that it failed.
+        const auto program = engine.compile("trace", "vm.ez");
 
         try {
             engine.runVm(program);

@@ -5,6 +5,7 @@
 #ifndef EZLANG_COMPILER_H
 #define EZLANG_COMPILER_H
 #include "bytecode.h"
+#include "Loader.h"
 
 
 class compiler {
@@ -18,7 +19,9 @@ public:
      * for a program that uses no natives.
      */
     static BytecodeProgram compileToBytecode(const std::vector<Token>& tokens,
-                                             const std::vector<std::string>& nativeNames = {});
+                                             const std::vector<std::string>& nativeNames = {},
+                                             const std::vector<EzModuleLink>& moduleImports = {},
+                                             const std::vector<EzModuleExport>& moduleExports = {});
 };
 
 

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Common.h"
+#include "Loader.h"
 #include "Tokenizer.h"
 
 // Low-level instructions the VM understands
@@ -19,6 +20,7 @@ enum class OpCode {
     PUSH_FLOAT,
     PUSH_STRING,
     PUSH_BOOL,
+    PUSH_NIL,
 
     // Arithmetic
     ADD,
@@ -28,7 +30,7 @@ enum class OpCode {
     MOD,
 
     // Stack shuffling, spelled the same as the interpreter's words.
-    DUP, SWAP, DROP, OVER, TUCK, NIP,
+    DUP, SWAP, DROP, OVER, TUCK, NIP, AND, OR, NOT, ZERO_CHECK,
 
     // Print
     PRINT,
@@ -48,8 +50,10 @@ enum class OpCode {
     // Jump over a word body when the program reaches its definition.
     JUMP_FORWARD,
 
-    // The `word name arity` header of a definition: declares nothing at run
-    // time, but keeps the arity check and the name in one place.
+    // The `word name` header of a definition reached at run time. A top-level
+    // definition is declared before the program runs; a nested one is bound in
+    // the current call's word table when this instruction executes, so it is
+    // lexical to that call and gone when the call returns.
     WORD_DEF,
 
     /**
@@ -99,6 +103,7 @@ enum class OpCode {
     ARRAY_SET,
     STRUCT_GET,
     STRUCT_SET,
+    STRUCT_ACCESS,
 
     // A loop's condition test: the same as JUMP_IF_FALSE, but a failure to find
     // a condition names the loop, as the interpreter's message does.
@@ -187,6 +192,9 @@ struct BytecodeWord {
     std::size_t entry = 0;   // first instruction of the body
     std::size_t length = 0;  // how many instructions the body spans
 
+    /** Zero for a module word; nonzero for a lexical definition in a call. */
+    int nestingDepth = 0;
+
     /**
      * The module the definition sits in, as an index into `BytecodeProgram::modules`.
      *
@@ -233,6 +241,13 @@ struct BytecodeProgram {
      */
     std::unordered_map<std::string, std::vector<int32_t>> wordDefinitions;
 
+    /** Visibility rules shared with the interpreter's module graph. */
+    std::vector<EzModuleLink> moduleImports;
+    std::vector<EzModuleExport> moduleExports;
+
+    /** Whether a definition is nested and therefore visible only to its call. */
+    std::vector<bool> nestedWords;
+
     /**
      * The source tokens the code was compiled from.
      *
@@ -256,6 +271,7 @@ inline const char* toString(OpCode op) {
         case OpCode::PUSH_FLOAT:    return "PUSH_FLOAT";
         case OpCode::PUSH_STRING:   return "PUSH_STRING";
         case OpCode::PUSH_BOOL:     return "PUSH_BOOL";
+        case OpCode::PUSH_NIL:      return "PUSH_NIL";
         case OpCode::ADD:           return "ADD";
         case OpCode::SUB:           return "SUB";
         case OpCode::MUL:           return "MUL";
@@ -273,6 +289,10 @@ inline const char* toString(OpCode op) {
         case OpCode::OVER:          return "OVER";
         case OpCode::TUCK:          return "TUCK";
         case OpCode::NIP:           return "NIP";
+        case OpCode::AND:           return "AND";
+        case OpCode::OR:            return "OR";
+        case OpCode::NOT:           return "NOT";
+        case OpCode::ZERO_CHECK:    return "ZERO_CHECK";
         case OpCode::PRINT:         return "PRINT";
         case OpCode::JUMP:          return "JUMP";
         case OpCode::JUMP_IF_FALSE: return "JUMP_IF_FALSE";
@@ -288,6 +308,7 @@ inline const char* toString(OpCode op) {
         case OpCode::ARRAY_SET:     return "ARRAY_SET";
         case OpCode::STRUCT_GET:    return "STRUCT_GET";
         case OpCode::STRUCT_SET:    return "STRUCT_SET";
+        case OpCode::STRUCT_ACCESS: return "STRUCT_ACCESS";
         case OpCode::JUMP_IF_FALSE_WHILE: return "JUMP_IF_FALSE_WHILE";
         case OpCode::CALL:          return "CALL";
         case OpCode::RET:           return "RET";

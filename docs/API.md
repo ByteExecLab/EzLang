@@ -461,6 +461,9 @@ public:
 
     void runVm(const EzCompiledProgram& program) const;
     void runVm(const EzCompiledProgram& program, EzHostIo hostIo) const;
+    void runVm(const EzCompiledProgram& program, const EzRuntimeLimits& limits) const;
+    void runVm(const EzCompiledProgram& program, const EzRuntimeLimits& limits,
+               EzHostIo hostIo) const;
 };
 ```
 
@@ -503,7 +506,14 @@ Behavior:
 
 Compiles the token stream to bytecode and runs the VM.
 
-This is currently a one-shot execution path, not the main embedding API.
+This is currently a one-shot execution path, not the main embedding API. The
+`EzRuntimeLimits` overload applies the same limits the interpreter honours:
+the instruction budget and cancel hook are checked on every dispatch, call
+depth counts word calls (not block frames), and the value stack, table entries,
+string bytes and aggregate allocation budget are all bounded. Native words run
+against a runtime created with the same limits, and share its allocation
+budget, so a script cannot spend the budget twice by mixing VM literals with
+table helpers.
 
 ### `EzHostIo`
 
@@ -563,9 +573,11 @@ Fields:
 - `maxStringBytes`: maximum length of any single string value
 - `maxAllocationBudget`: aggregate runtime-created units per initialize/call cycle; table entries and concatenated string bytes each cost units
 
-Limits are applied before every `initialize()`, `callWord()`, and `pcallWord()`.
-The allocation budget resets for each call cycle, while container and string limits apply to individual values.
-When a limit is exceeded, the protected call returns a runtime `EzError` instead of growing without bound.
+Limits are applied before every `initialize()`, `callWord()`, and `pcallWord()`,
+and to each one-shot `EzEngine::runVm()` call. The allocation budget resets for
+each call cycle, while container and string limits apply to individual values.
+When a limit is exceeded, the protected call returns a runtime `EzError` instead
+of growing without bound; `runVm()` throws the same structured `EzException`.
 
 ### `EzCallResult`
 

@@ -49,17 +49,19 @@ For runnable examples covering basic calls, in-memory modules, sandboxing, table
 
 ### Control Flow
 - `if / else / endif`
-- `while / do / end`
+- `while / do / end`, with the condition before or after `while`
 - `break / continue / return`
 
 ### Values
 - `int`
 - `double`
-- `bool`
 - `string` (supports `\a`, `\n`, `\t`, `\r`, `\b`, `\f`, `\v`, `\0`, `\\`, and `\"` escapes)
 - `nil`
 - tables
 - userdata
+
+`true` and `false` are integer literals (`1` and `0`), not a separate boolean type.
+Host code may also pass a `bool` value through the C++ API.
 
 Tables are **reference values**. `dup`, `let`, `set`, `@name` and passing a table to a
 word all copy the *reference*, not the table: every copy points at the same table, so
@@ -107,6 +109,9 @@ drop
 
 ## Quick Language Tour
 
+For a runnable tour of the whole language, see [examples/all.ez](/examples/all.ez).
+It produces identical output on the interpreter and `--vm`.
+
 ```ezlang
 10 var counter
 
@@ -145,6 +150,23 @@ word bump 1
 end
 
 5 bump print
+```
+
+Loops (both forms work, and both print `0 1 2`):
+
+```ezlang
+0 var i
+while @i 3 < do
+    @i print
+    @i 1 + ! i
+end
+
+0 var j
+@j 3 < while
+    @j print
+    @j 1 + ! j
+do
+end
 ```
 
 Notes:
@@ -204,8 +226,8 @@ Built-in collection words:
 | --- | --- | --- |
 | `array-len` | `( table -- int )` | counts integer-keyed entries |
 | `array-get` | `( table index -- value )` | errors when out of range |
-| `array-set` | `( table index value -- table )` | index must already exist |
-| `array-push` | `( table value -- table )` | appends at the next integer key |
+| `array-set` | `( table index value -- table )` | `table` first, then `index`, then `value`; index must already exist |
+| `array-push` | `( table value -- table )` | `table` first, then `value`; appends at the next integer key |
 | `array-pop` | `( table -- value )` | removes and returns the last element |
 | `array-del` | `( table index -- table )` | idempotent |
 | `table-len` | `( table -- int )` | counts all entries |
@@ -222,7 +244,7 @@ Example:
 
 ```ezlang
 [ 10 20 ]
-dup 30 array-push
+dup 30 array-push drop   ; the array itself is left on top
 dup array-len print      ; 3
 dup array-pop print      ; 30
 drop
@@ -359,7 +381,12 @@ nothing — which is what an untrusted plugin host wants. See
 - `maxAllocationBudget` bounds aggregate runtime-created table entries and concatenated string bytes per call cycle
 - `cancelRequested` lets the host stop execution cooperatively
 
-Exceeding a limit produces a normal runtime error through `pcallInitialize(...)` or `pcallWord(...)`, so runaway scripts reach a deterministic failure instead of growing without bound.
+The same limits apply on the one-shot VM path: `EzEngine::runVm(...)` accepts
+`EzRuntimeLimits`, enforces them in its dispatch loop, and builds the
+interpreter that runs its native words with the same limits. Exceeding a limit
+produces a normal runtime error through `pcallInitialize(...)`,
+`pcallWord(...)`, or `runVm(...)`, so runaway scripts reach a deterministic
+failure instead of growing without bound.
 
 ### Global and Module Environments
 
@@ -534,7 +561,8 @@ auto result = runtime.pcallWordInModule("plugin.ez", "tick");
 ### Requirements
 - C++20 compiler
 - CMake
-- Windows currently has the most testing
+- v1 support: Linux (CI) and Windows/MinGW (tested locally). Other platforms
+  have not been tested; the engine itself has no platform-specific code.
 
 ### Build
 
@@ -563,6 +591,12 @@ VM path:
 ./ezlang --vm example.ez
 ```
 
+Version:
+
+```bash
+./ezlang --version
+```
+
 ### Tests
 
 ```bash
@@ -574,7 +608,7 @@ ctest --test-dir build --output-on-failure
 The CTest suite covers three layers:
 
 - `ezlang_embed_smoke` — the embedding surface end to end (modules, include-once, environments)
-- `ezlang_runtime_tests` — `EzRuntime` itself: `pcallInitialize`, `pcallWord`, `pcallWordInModule`, root-module call context, defining-module state, additive imports, ambiguous-import errors, state hygiene after a failed call, and every runtime limit (instruction budget, call depth, stack depth, table entries, string bytes, allocation budget, host cancellation), including a runaway script that must be stopped promptly
+- `ezlang_runtime_tests` - `EzRuntime` itself: `pcallInitialize`, `pcallWord`, `pcallWordInModule`, root-module call context, defining-module state, additive imports, ambiguous-import errors, state hygiene after a failed call, and every runtime limit (instruction budget, call depth, stack depth, table entries, string bytes, allocation budget, host cancellation), including a runaway script that must be stopped promptly. The same limits are checked on the VM path, including call depth across nested calls, native table helpers, and a budget shared between VM literals and those helpers
 - `ezlang_host_io_tests` — the host boundary: a runtime with no sink writes nothing, an installed `EzHostIo` receives PRINT and `sys-write*` output and feeds `sys-read-*`, and the CLI's `parseArgs`/`run` render usage and load errors with the right exit codes
 - `ezlang_error_tests` — the error contract: load, tokenize, parse and runtime failures all arrive as one flat `EzError` (phase, message, module, line, column, snippet, trace), through the throwing entry points, `pcallRun` and `pcallWord` alike, including VM and host-function failures. Runtime errors also carry a word call trace, innermost first, with each caller's own position; the VM reports the token that produced the failing instruction, and a throwing host function is converted inside the call so the trace shows which script word was running
 - `ezlang_embed_basic`, `ezlang_embed_modules`, `ezlang_embed_sandbox`, `ezlang_embed_values` — the runnable examples, which double as smoke tests
