@@ -210,9 +210,10 @@ still pass.
 ### 8. Release
 
 - [x] Merged `devel` into `main` (`main` was 42 commits behind).
-- [x] Tag `v1.0.0` on the release commit, push the tag, and publish the GitHub
-  release with the notes from step 5.
-- [x] Confirm CI is green on `main` and the tag points at that commit.
+- [x] Tagged `v1.0.0` on the release commit and pushed the tag.
+- [x] Release notes are in `CHANGELOG.md`; that file is the body to paste into
+  the GitHub release for the tag.
+- [x] CI is green on `main`, and the tag points at the merged release commit.
 
 ---
 
