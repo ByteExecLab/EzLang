@@ -202,8 +202,9 @@ drop
   `@name` reads and `value ! name` writes.
 - A word call runs in its own frame. A local exists only for that call, and a
   callee cannot read its caller's locals.
-- An `if`/`else` branch and a `while` body run in a block frame. A `let` inside
-  one is gone when the block ends, and each loop iteration starts fresh.
+- An `if`/`else` branch, a `while` body and a `for` body run in a block frame. A
+  `let` inside one is gone when the block ends, and each loop iteration starts
+  fresh.
 
 ### Words
 
@@ -231,6 +232,7 @@ end
 | `if` / `else` / `endif` | `dup 0 < if "negative" print endif` |
 | `while` / `do` / `end` | `while @i 3 < do @i print @i 1 + ! i end` |
 | Condition-first loop | `@i 3 < while @i print @i 1 + ! i do end` |
+| Counted loop | `0 10 for i i print end` |
 | `break` / `continue` | Exit a loop or jump to its next iteration |
 | `return` | Leave the current word early |
 
@@ -248,6 +250,16 @@ end
     @j print
     @j 1 + ! j
 do
+end
+```
+
+A counted loop takes a start and an exclusive limit, both `int`, and a loop
+variable that exists only inside the body. The variable is a fresh copy each
+iteration, so changing it does not change the counter:
+
+```ezlang
+0 10 for i
+    i print
 end
 ```
 
@@ -705,7 +717,7 @@ ctest --test-dir build --output-on-failure
 | `ezlang_runtime_tests` | `EzRuntime`: protected calls, root-module context, defining-module state, imports, state hygiene, and every runtime limit on both engines |
 | `ezlang_host_io_tests` | The host boundary: silence without a sink, `EzHostIo` output and input, CLI parsing and exit codes |
 | `ezlang_error_tests` | The error contract: every phase as one `EzError`, through throwing and protected entry points, including VM and host-function failures |
-| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **38/38 agree, 0 known gaps** |
+| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **47/47 agree, 0 known gaps** |
 | `ezlang_embed_*` | The runnable examples, which double as smoke tests |
 
 Language-level tests are `.ez` scripts in `tests/` compared against their `.out`

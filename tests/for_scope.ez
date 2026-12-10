@@ -1,0 +1,5 @@
+99 let i
+0 3 for i
+    i print
+end
+i print

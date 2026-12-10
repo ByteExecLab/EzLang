@@ -1,0 +1,9 @@
+0 var n
+while @n 2 < do
+    0 2 for i
+        @n print
+        i print
+    end
+
+    @n 1 + ! n
+end

@@ -76,6 +76,11 @@ end
     1 -
 end
 
+"Counted loops" sys-write-line
+0 5 for i
+    i print
+end
+
 "Arrays" sys-write-line
 [ 10 20 30 ]
 dup array-len print

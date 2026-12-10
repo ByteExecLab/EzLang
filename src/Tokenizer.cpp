@@ -55,6 +55,7 @@ std::vector<Token> Tokenizer::tokenize() {
         {"not", TokenType::NOT},
         {"else", TokenType::ELSE},
         {"while", TokenType::WHILE},
+        {"for", TokenType::FOR},
         {"do", TokenType::DO},
         {"end", TokenType::END},
         {"trace", TokenType::TRACE},

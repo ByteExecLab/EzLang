@@ -1,0 +1,6 @@
+0 3 for i
+    i 10 * let x
+    i 100 + set i
+    i print
+    x print
+end

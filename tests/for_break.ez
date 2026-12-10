@@ -1,0 +1,7 @@
+0 10 for i
+    i 4 = if
+        break
+    endif
+
+    i print
+end

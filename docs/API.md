@@ -1222,12 +1222,13 @@ Call frames:
 `EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm`
 compiles the same tokens to bytecode and runs them as a **one-shot** execution
 path; reusable runtimes are the interpreter path. Both engines agree on every
-script in the test suite — **38/38 scripts, 131/131 checks, 0 known gaps** — and
+script in the test suite — **47/47 scripts, 139/139 checks, 0 known gaps** — and
 `ezlang_parity_tests` fails when they diverge.
 
 The VM runs literals, arithmetic, `print`, the variable forms (`let`, `set`,
 `var`, `@name`, `value ! name`), word definitions and calls,
-`if`/`else`/`endif`, `while`/`do`/`end`, `break`, `continue`, `return`, the six
+`if`/`else`/`endif`, `while`/`do`/`end`, `start limit for name ... end`,
+`break`, `continue`, `return`, the six
 comparisons, the stack shufflers, table literals and accessors, block frames,
 and the host's native words. It follows the interpreter's rules for all of them:
 a frame per call, `let` refusing a rebind, `set` reaching only a local it can
@@ -1274,9 +1275,9 @@ the call that declared it, and `@name` still reaches the global.
 
 Block scope:
 
-- an `if`/`else` branch and a `while` body each run in a frame of their own
-  (`FrameKind::Block`), entered where the block is written and left on every
-  way out: `break`, `continue`, `return` and an error
+- an `if`/`else` branch, a `while` body and a `for` body each run in a frame of
+  their own (`FrameKind::Block`), entered where the block is written and left on
+  every way out: `break`, `continue`, `return` and an error
 - a `let` inside a block is gone after the `endif`, and a loop body starts
   every iteration with the bindings it started the first one with
 - a block frame chains to the frame it runs inside, so a body still sees the

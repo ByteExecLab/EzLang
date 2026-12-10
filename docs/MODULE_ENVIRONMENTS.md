@@ -97,7 +97,7 @@ Implemented on both engines with one-line `export { ... }` and
 `moduleEnvironment(...)`, `moduleNames()`, `rootModuleName()`, and
 module-qualified word calls.
 
-The parity suite reports **38/38 scripts agree, 131/131 checks, 0 known gaps**,
+The parity suite reports **47/47 scripts agree, 139/139 checks, 0 known gaps**,
 including module environments, include-once, nested words, and block frames.
 The VM remains a one-shot execution path; the interpreter remains the reference
 implementation.

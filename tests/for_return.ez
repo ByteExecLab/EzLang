@@ -1,0 +1,10 @@
+word firstOver 0
+    0 10 for i
+        i 3 > if
+            i return
+        endif
+    end
+    -1
+end
+
+firstOver print

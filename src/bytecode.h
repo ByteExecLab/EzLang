@@ -105,6 +105,9 @@ enum class OpCode {
     STRUCT_SET,
     STRUCT_ACCESS,
 
+    // `for` operands: validate that start and limit are ints, then put them back
+    FOR_SETUP,
+
     // A loop's condition test: the same as JUMP_IF_FALSE, but a failure to find
     // a condition names the loop, as the interpreter's message does.
     JUMP_IF_FALSE_WHILE,
@@ -310,6 +313,7 @@ inline const char* toString(OpCode op) {
         case OpCode::STRUCT_SET:    return "STRUCT_SET";
         case OpCode::STRUCT_ACCESS: return "STRUCT_ACCESS";
         case OpCode::JUMP_IF_FALSE_WHILE: return "JUMP_IF_FALSE_WHILE";
+        case OpCode::FOR_SETUP:    return "FOR_SETUP";
         case OpCode::CALL:          return "CALL";
         case OpCode::RET:           return "RET";
         case OpCode::JUMP_FORWARD:  return "JUMP_FORWARD";

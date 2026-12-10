@@ -244,6 +244,7 @@ Interpreter::Interpreter(std::vector<Token> tokens,
         // Control flow
         {TokenType::IF, [this]() { executeIf(); }},
         {TokenType::WHILE, [this]() { executeWhile(); }},
+        {TokenType::FOR, [this]() { executeFor(); }},
         {TokenType::CONTINUE, [this]() { executeContinue(); }},
         {TokenType::BREAK, [this]() { executeBreak(); }},
         {TokenType::RETURN, [this]() { executeReturn(); }},
@@ -642,16 +643,20 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
 
             // ----- Block openers -----
             case TokenType::IF:
-                stack.push_back({BlockKind::If, tok, false});
+                stack.push_back({.kind = BlockKind::If, .startToken = tok, .sawElse = false});
                 break;
 
             case TokenType::WHILE:
-                stack.push_back({BlockKind::While, tok, false});
+                stack.push_back({.kind = BlockKind::While, .startToken = tok, .sawElse = false});
+                break;
+
+            case TokenType::FOR:
+                stack.push_back({.kind = BlockKind::For, .startToken = tok, .sawElse = false});
                 break;
 
             // If you have a WORD token for `word` definitions:
             case TokenType::WORD:
-                stack.push_back({BlockKind::Word, tok, false});
+                stack.push_back({.kind = BlockKind::Word, .startToken = tok, .sawElse = false});
                 break;
 
             // ----- ELSE -----
@@ -696,7 +701,7 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
                     errorAt("[ERROR]: 'end' without matching block", tok);
                 }
 
-                if (const BlockKind kind = stack.back().kind; kind == BlockKind::While || kind == BlockKind::Word) {
+                if (const BlockKind kind = stack.back().kind; kind == BlockKind::While || kind == BlockKind::Word || kind == BlockKind::For) {
                     stack.pop_back();
                 } else {
                     errorAt("[ERROR]: 'end' used to close non-loop / non-word block", tok);
@@ -717,6 +722,7 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
             case BlockKind::If:    kindStr = "if";    break;
             case BlockKind::While: kindStr = "while"; break;
             case BlockKind::Word:  kindStr = "word";  break;
+            case BlockKind::For:   kindStr = "for";   break;
         }
 
         const Token& start = unclosed.startToken;
@@ -1238,6 +1244,46 @@ void Interpreter::executeWhile() {
 
         if (bodySig == ControlSignal::Return) {
             // Propagate RETURN upward, don't consume it here
+            m_controlSignal = ControlSignal::Return;
+            return;
+        }
+    }
+}
+
+void Interpreter::executeFor() {
+    const Token opener = m_tokens[m_pos];
+    consume(TokenType::FOR, "[ERROR]: Expected 'for'");
+
+    const Token nameTok = consume(
+        TokenType::IDENTIFIER,
+        "[INTERPRETER][ERROR]: Expected a loop variable after 'for'");
+    const std::string name = std::get<std::string>(nameTok.value);
+
+    if (m_stack.size() < 2) {
+        throw makeRuntimeException(
+    "[ERROR]: 'for' needs a start and a limit on the stack");
+    }
+
+    const StackValue limitValue = m_stack.pop();
+    const StackValue startValue = m_stack.pop();
+    if (!std::holds_alternative<int>(startValue) ||
+        !std::holds_alternative<int>(limitValue)) {
+        throw makeRuntimeException(
+          "[ERROR]: 'for' start and limit must be ints");
+    }
+
+    const int start = std::get<int>(startValue);
+    const int limit = std::get<int>(limitValue);
+    const std::vector<Token> body = collectBlockUntilEnd(); // Consumes END
+
+    for (int i = start; i < limit; ++i) {
+        checkRuntime();
+        const StackValue binding = i;
+        const ControlSignal sig = executeBlockScoped(body, opener, &name, &binding);
+
+        if (sig == ControlSignal::Continue) continue;
+        if (sig == ControlSignal::Break) break;
+        if (sig == ControlSignal::Return) {
             m_controlSignal = ControlSignal::Return;
             return;
         }
@@ -2096,11 +2142,15 @@ bool Interpreter::isTruly(const StackValue &value) {
     return false;
 }
 
-ControlSignal Interpreter::executeBlockScoped(const std::vector<Token>& block, const Token& opener) {
+ControlSignal Interpreter::executeBlockScoped(const std::vector<Token>& block, const Token& opener, const std::string* bindName, const StackValue* bindValue) {
     // A block body is one frame, and the frame is entered where the block is
     // written: that is what a reader of the frame stack wants to see.
     const std::string module = tokenModule(opener, currentModuleName());
     pushFrame({}, module, opener.line, opener.column, FrameKind::Block);
+
+    if (bindName != nullptr && bindValue != nullptr) {
+        m_frames.back().locals[*bindName] = *bindValue;
+    }
 
     struct LeaveFrame {
         Interpreter& interpreter;
@@ -2420,6 +2470,7 @@ std::vector<Token> Interpreter::collectBlockUntilEnd() {
         switch (tok.type) {
             // Any token that starts a nested block
             case TokenType::WHILE:
+            case TokenType::FOR:
             case TokenType::WORD:
             case TokenType::IF: {
                 ++depth;
@@ -2471,13 +2522,7 @@ ControlSignal Interpreter::executeSingleToken() {
         return ControlSignal::None;
     }
 
-    if (++m_instructionCount > m_instructionBudget) {
-        throw makeRuntimeException("[ERROR]: Instruction budget exceeded");
-    }
-
-    if (m_cancelRequested && m_cancelRequested()) {
-        throw makeRuntimeException("[ERROR]: Execution cancelled by host");
-    }
+    checkRuntime();
 
     const Token& tok = m_tokens[m_pos];
     const auto type = tok.type;
@@ -2724,6 +2769,16 @@ bool Interpreter::isBindingVisible(const std::string& fromModule,
     return std::any_of(from->imports.begin(), from->imports.end(), [&](const EzModuleLink& link) {
         return link.toModule == toModule && isImportAllowed(link, name);
     });
+}
+
+void Interpreter::checkRuntime() {
+    if (++m_instructionCount > m_instructionBudget) {
+        throw makeRuntimeException("[ERROR]: Instruction budget exceeded");
+    }
+
+    if (m_cancelRequested && m_cancelRequested()) {
+        throw makeRuntimeException("[ERROR]: Execution cancelled by host");
+    }
 }
 
 EzEnvironmentPtr Interpreter::findVisibleEnvironment(const std::string& moduleName, const std::string& name) const {

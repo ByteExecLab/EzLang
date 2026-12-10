@@ -397,6 +397,21 @@ void VM::run() {
                 advanceIP();
                 break;
             }
+            case OpCode::FOR_SETUP: {
+                if (m_stack.size() < 2) {
+                    throw fail("[ERROR]: 'for' needs a start and a limit on the stack");
+                }
+                const StackValue limitValue = m_stack.pop();
+                const StackValue startValue = m_stack.pop();
+                if (!std::holds_alternative<int>(startValue) ||
+                    !std::holds_alternative<int>(limitValue)) {
+                    throw fail("[ERROR]: 'for' start and limit must be ints");
+                }
+                m_stack.push(startValue);
+                m_stack.push(limitValue);
+                advanceIP();
+                break;
+            }
             // --------------------- Blocks ------------------------
             //
             // A block is a frame, as in the interpreter: a `let` inside one

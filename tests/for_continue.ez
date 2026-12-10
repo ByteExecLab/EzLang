@@ -1,0 +1,7 @@
+0 10 for i
+    i 2 % 0 = if
+        continue
+    endif
+
+    i print
+end

@@ -1,0 +1,5 @@
+0 3 for i
+    0 2 for j
+        i 10 * j + print
+    end
+end

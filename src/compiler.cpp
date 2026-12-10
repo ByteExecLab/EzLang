@@ -14,33 +14,12 @@
 #include <variant>
 
 namespace {
-    /**
-     * Compiles a token stream into `program`, appending to whatever is there.
-     *
-     * The program's body and a word's body are the same kind of thing, so both
-     * go through this. `words` maps a name to its index in `program.words`, so a
-     * call can be emitted before the word it names is compiled.
-     */
-    /**
-     * One loop being compiled, from the inside.
-     *
-     * `breakJump` is the index of the instruction a `break` jumps to, patched
-     * once the loop's end is known; `continueTarget` is where a `continue`
-     * goes. A loop nested in another one pushes onto the same vector, so the
-     * innermost loop is the one at the back.
-     */
     struct LoopPatch {
-        std::size_t breakJump = 0;
-        std::size_t continueTarget = 0;
+        /** Block depth outside the loop. A break drops back to here */
+        int entryBlockDepth = 0;
 
-        /**
-         * How many blocks were open when the loop began.
-         *
-         * A `continue` leaves every frame opened since - the body's own and any
-         * inside it - and no further, so it needs to know where the loop's
-         * outer blocks end.
-         */
-        int frameDepth = 0;
+        /** Block depth continue keeps: the loop's own frame, if any. */
+        int continueKeepDepth = 0;
     };
 
     /** Which index in `program.modules` a module name has. */
@@ -89,6 +68,13 @@ namespace {
         return wordFrames.empty() ? 0 : wordFrames.back();
     }
 
+    /**
+     * Compiles a token stream into `program`, appending to whatever is there.
+     *
+     * The program's body and a word's body are the same kind of thing, so both
+     * go through this. `words` maps a name to its index in `program.words`, so a
+     * call can be emitted before the word it names is compiled.
+     */
     void compileInto(BytecodeProgram& program,
                      const std::vector<Token>& tokens,
                      std::unordered_map<std::string, int32_t>& nameConstants,
@@ -114,6 +100,7 @@ namespace {
                 case TokenType::WORD:
                 case TokenType::IF:
                 case TokenType::WHILE:
+                case TokenType::FOR:
                     ++depth;
                     break;
                 case TokenType::END:
@@ -145,6 +132,7 @@ namespace {
      * the ones it owns and leaves the outer ones alone.
      */
     std::vector<std::size_t> loopBreaks;
+    std::vector<std::size_t> loopContinues;
 
     /** Where a `while`'s condition ends and its body starts. */
     struct WhileParts {
@@ -167,6 +155,7 @@ namespace {
                 case TokenType::WORD:
                 case TokenType::IF:
                 case TokenType::WHILE:
+                case TokenType::FOR:
                     ++depth;
                     break;
                 case TokenType::DO:
@@ -196,6 +185,68 @@ namespace {
         return result;
     }
 
+    /** Where a `for`'s loop variable, body and closing `end` are. */
+    struct ForParts {
+        std::size_t nameToken = 0;  // index of the loop variable
+        std::size_t bodyStart = 0;  // first token after the loop variable
+        std::size_t endToken = 0;   // index of the closing `end`
+    };
+
+    /**
+     * Finds the loop variable, body and `end` of the `for` at `from`.
+     *
+     * The syntax is `start limit for name <body> end`: the operands are already
+     * on the stack, so the tokens after `for` are just the name and the body.
+     * A nested block brings its own `end`, which is why nesting is counted.
+     */
+    ForParts findForParts(const std::vector<Token>& tokens, const std::size_t from) {
+        ForParts result;
+        result.nameToken = from + 1;
+
+        if (result.nameToken >= tokens.size() ||
+            tokens[result.nameToken].type != TokenType::IDENTIFIER) {
+            const Token& open = tokens[from];
+            throw EzException(EzError{
+                .phase = EzErrorPhase::Parse,
+                .message = "[ERROR]: Expected a loop variable after 'for'",
+                .module = open.module, .line = open.line, .column = open.column, .snippet = {}
+            });
+        }
+
+        result.bodyStart = result.nameToken + 1;
+
+        int depth = 0;
+        for (std::size_t i = result.bodyStart; i < tokens.size(); ++i) {
+            switch (tokens[i].type) {
+                case TokenType::WORD:
+                case TokenType::IF:
+                case TokenType::WHILE:
+                case TokenType::FOR:
+                    ++depth;
+                    break;
+                case TokenType::ENDIF:
+                    --depth;
+                    break;
+                case TokenType::END:
+                    if (depth == 0) {
+                        result.endToken = i;
+                        return result;
+                    }
+                    --depth;
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        const Token& open = tokens[from];
+        throw EzException(EzError{
+            .phase = EzErrorPhase::Parse,
+            .message = "[ERROR]: Unclosed for block",
+            .module = open.module, .line = open.line, .column = open.column, .snippet = {}
+        });
+    }
+
     /**
      * Finds the branches of the `if` at `from`.
      *
@@ -212,6 +263,7 @@ namespace {
                 case TokenType::WORD:
                 case TokenType::IF:
                 case TokenType::WHILE:
+                case TokenType::FOR:
                     ++depth;
                     break;
                 case TokenType::ELSE:
@@ -551,7 +603,8 @@ namespace {
                 break;
             }
             // `break` leaves the innermost loop; `continue` goes back to its
-            // condition. Both are jumps, so the VM needs no loop state at all.
+            // next iteration (a `while`'s condition, a `for`'s counter step).
+            // Both are jumps, so the VM needs no loop state at all.
             case TokenType::BREAK: {
                 if (loops.empty()) {
                     throw EzException(EzError{
@@ -561,9 +614,13 @@ namespace {
                         .snippet = {}
                     });
                 }
-                // A break's target is the loop's end, which is only known once
-                // the body has been compiled, so it jumps forward by zero for
-                // now and the loop patches every break it owns.
+
+                // Leave every frame opened since the loop began, then jump past it
+                const int leaves = blockDepth - loops.back().entryBlockDepth;
+                for (int i = 0; i < leaves; ++i) {
+                    emit(Instruction(OpCode::BLOCK_LEAVE), tokenIndex);
+                }
+
                 emit(Instruction(OpCode::JUMP, 0), tokenIndex);
                 loopBreaks.push_back(program.code.size() - 1);
                 break;
@@ -577,16 +634,14 @@ namespace {
                         .snippet = {}
                     });
                 }
-                // `continue` jumps back to the condition, which is outside the
-                // body's frame, so the frames opened since the loop began go
-                // with it - one leave for each, then the jump.
-                const auto target = static_cast<int32_t>(loops.back().continueTarget);
-                for (int depth = static_cast<int>(loops.size()) - 1;
-                     depth > loops.back().frameDepth; --depth) {
+
+                // Leave the frames inside the body, but keep the loop's own frame (`for`).
+                const int leaves = blockDepth - loops.back().continueKeepDepth;
+                for (int i = 0; i < leaves; ++i) {
                     emit(Instruction(OpCode::BLOCK_LEAVE), tokenIndex);
                 }
-                emit(Instruction(OpCode::JUMP, target - static_cast<int32_t>(program.code.size())),
-                     tokenIndex);
+                emit(Instruction(OpCode::JUMP, 0), tokenIndex);
+                loopContinues.push_back(program.code.size() - 1);
                 break;
             }
             // ------------------ Stack shuffling -----------------
@@ -754,13 +809,15 @@ namespace {
                 const std::size_t loopEnter = program.code.size();
                 emit(Instruction(OpCode::BLOCK_ENTER, 0), loop.doToken);
 
-                // `break` inside the body jumps past the loop, and `continue`
-                // jumps back to the condition: both need the loop's ends, which
-                // are only known once the body has been compiled, so a break
-                // leaves a placeholder to patch here.
+                // `break` and `continue` leave every frame opened since the loop
+                // began, then jump. Their targets are only known once the body is
+                // compiled, so both leave placeholders the loop patches. `while`
+                // has no persistent loop frame to keep, so a `continue` drops the
+                // body frame and nothing else.
                 const std::size_t breaksBefore = loopBreaks.size();
-                loops.push_back(LoopPatch{.breakJump = 0, .continueTarget = conditionStart,
-                                          .frameDepth = static_cast<int>(loops.size())});
+                const std::size_t continuesBefore = loopContinues.size();
+                loops.push_back(LoopPatch{.entryBlockDepth = blockDepth,
+                                          .continueKeepDepth = blockDepth});
 
                 const std::size_t bodyStart = program.code.size();
                 const std::vector<Token> body(
@@ -784,19 +841,132 @@ namespace {
                 const std::size_t loopEnd = program.code.size();
                 program.code[exitJump].argInt = static_cast<int32_t>(loopEnd - exitJump);
 
-                // Every break compiled since this loop opened belongs to it, and
-                // a break leaves the body's frame on its way out.
+                // Every break/continue compiled since this loop opened belongs
+                // to it. The frames were already left where the statement was,
+                // so the jump itself must not drop any more.
                 for (std::size_t i = breaksBefore; i < loopBreaks.size(); ++i) {
                     const std::size_t at = loopBreaks[i];
                     program.code[at].argInt = static_cast<int32_t>(loopEnd - at);
-                    program.code[at].argIndex = 1; // drop the frame, then jump
+                    program.code[at].argIndex = 0; // frames were already left explicitly
                 }
                 loopBreaks.resize(breaksBefore);
 
-                program.code[loopEnter].argInt = static_cast<int32_t>(loopEnter - wordFrameStart(wordDepth));
+                for (std::size_t i = continuesBefore; i < loopContinues.size(); ++i) {
+                    const std::size_t at = loopContinues[i];
+                    program.code[at].argInt = static_cast<int32_t>(conditionStart - at);
+                    program.code[at].argIndex = 0;
+                }
+                loopContinues.resize(continuesBefore);
+
+                program.code[loopEnter].argInt =
+                    static_cast<int32_t>(loopEnter - wordFrameStart(wordDepth));
                 program.code[loopEnter].argIndex = static_cast<int32_t>(loopEnd);
 
                 tokenIndex = loop.endToken;
+                break;
+            }
+            // `start limit for name <body> end`: a counted loop that leaves the
+            // body's frame fresh each time round. The counter and limit live in
+            // a frame of the loop's own, so `continue` can keep it while still
+            // dropping the body's frame.
+            case TokenType::FOR: {
+                const ForParts parts = findForParts(tokens, tokenIndex);
+                const std::string& loopName = std::get<std::string>(tokens[parts.nameToken].value);
+
+                // Names a program cannot spell, unique per loop site.
+                const std::string serial = std::to_string(program.code.size());
+                const std::string hiddenPrefix(1, '\x01');
+                const std::string counterName = hiddenPrefix + "for.counter." + serial;
+                const std::string limitName   = hiddenPrefix + "for.limit." + serial;
+
+                const int entryDepth = blockDepth;
+                const std::size_t breaksBefore = loopBreaks.size();
+                const std::size_t continuesBefore = loopContinues.size();
+
+                // Validate start/limit while they are still on the value stack,
+                // then drop them into the loop's own frame.
+                emit(Instruction(OpCode::FOR_SETUP), tokenIndex);
+                const std::size_t loopEnter = program.code.size();
+                emit(Instruction(OpCode::BLOCK_ENTER, 0), tokenIndex);
+                emit(Instruction(OpCode::LOCAL_LET, 0, nameConstant(limitName)), tokenIndex);
+                emit(Instruction(OpCode::LOCAL_LET, 0, nameConstant(counterName)), tokenIndex);
+
+                // The condition, then a jump out when the counter reaches the
+                // limit. A false condition still has to leave the loop's frame.
+                const std::size_t conditionStart = program.code.size();
+                emit(Instruction(OpCode::LOCAL_GET, 0, nameConstant(counterName)), tokenIndex);
+                emit(Instruction(OpCode::LOCAL_GET, 0, nameConstant(limitName)), tokenIndex);
+                emit(Instruction(OpCode::LT), tokenIndex);
+
+                const std::size_t exitJump = program.code.size();
+                emit(Instruction(OpCode::JUMP_IF_FALSE_WHILE, 0), tokenIndex);
+
+                // The body's frame, fresh each iteration, holding a copy of the
+                // counter under the name the program wrote.
+                const std::size_t bodyEnter = program.code.size();
+                emit(Instruction(OpCode::BLOCK_ENTER, 0), parts.endToken);
+                emit(Instruction(OpCode::LOCAL_GET, 0, nameConstant(counterName)), parts.endToken);
+                emit(Instruction(OpCode::LOCAL_LET, 0, nameConstant(loopName)), parts.endToken);
+
+                loops.push_back(LoopPatch{
+                    .entryBlockDepth = entryDepth,
+                    .continueKeepDepth = entryDepth + 1, // keep the counter frame
+                });
+
+                const std::size_t bodyCodeStart = program.code.size();
+                const std::vector<Token> body(
+                    tokens.begin() + static_cast<long>(parts.bodyStart),
+                    tokens.begin() + static_cast<long>(parts.endToken));
+                compileInto(program, body, nameConstants, words, natives, wordsElsewhere,
+                            globalsHere, globalsElsewhere, loops, wordDepth,
+                            blockDepth + 2, tokenOffset);
+                for (std::size_t i = bodyCodeStart; i < program.code.size(); ++i) {
+                    program.tokenIndex[i] += parts.bodyStart;
+                }
+                loops.pop_back();
+
+                // Leave the body's frame, advance the counter, go round again.
+                emit(Instruction(OpCode::BLOCK_LEAVE), parts.endToken);
+                const std::size_t incrementStart = program.code.size();
+                emit(Instruction(OpCode::LOCAL_GET, 0, nameConstant(counterName)), parts.endToken);
+                emit(Instruction(OpCode::PUSH_INT, 1), parts.endToken);
+                emit(Instruction(OpCode::ADD), parts.endToken);
+                emit(Instruction(OpCode::LOCAL_SET, 0, nameConstant(counterName)), parts.endToken);
+                emit(Instruction(OpCode::JUMP,
+                                 static_cast<int32_t>(conditionStart) -
+                                 static_cast<int32_t>(program.code.size())),
+                     parts.endToken);
+
+                // A false condition lands here and leaves the counter frame; a
+                // break has already left the frames it needed to.
+                const std::size_t exitLeave = program.code.size();
+                emit(Instruction(OpCode::BLOCK_LEAVE), parts.endToken);
+                const std::size_t loopEnd = program.code.size();
+
+                program.code[exitJump].argInt = static_cast<int32_t>(exitLeave - exitJump);
+
+                for (std::size_t i = breaksBefore; i < loopBreaks.size(); ++i) {
+                    const std::size_t at = loopBreaks[i];
+                    program.code[at].argInt = static_cast<int32_t>(loopEnd - at);
+                    program.code[at].argIndex = 0;
+                }
+                loopBreaks.resize(breaksBefore);
+
+                for (std::size_t i = continuesBefore; i < loopContinues.size(); ++i) {
+                    const std::size_t at = loopContinues[i];
+                    program.code[at].argInt = static_cast<int32_t>(incrementStart - at);
+                    program.code[at].argIndex = 0;
+                }
+                loopContinues.resize(continuesBefore);
+
+                program.code[loopEnter].argInt =
+                    static_cast<int32_t>(loopEnter - wordFrameStart(wordDepth));
+                program.code[loopEnter].argIndex = static_cast<int32_t>(loopEnd);
+                program.code[bodyEnter].argInt =
+                    static_cast<int32_t>(bodyEnter - wordFrameStart(wordDepth));
+                program.code[bodyEnter].argIndex = static_cast<int32_t>(loopEnd);
+
+                tokenIndex = parts.endToken;
                 break;
             }
             case TokenType::MOD: {

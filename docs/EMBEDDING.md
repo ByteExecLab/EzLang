@@ -6,7 +6,7 @@ EzLang's host boundary is `EzEngine` + `EzRuntime`: compile a reusable
 `EzCompiledProgram`, create a runtime, register capabilities, initialize once,
 and call words as needed. The interpreter is the reference embedding backend;
 the VM is a one-shot execution path that agrees with it on every script in
-`tests/` (parity: 38/38, no recorded gaps). Two interpreter-only features,
+`tests/` (parity: 47/47, no recorded gaps). Two interpreter-only features,
 `const` declarations and the `trace` debug word, are outside the parity suite.
 
 ## Contents
@@ -247,11 +247,11 @@ the call runs, and it is gone when the call returns. `hasWord` and `pcallWord`
 on the host therefore see only the module's own words and its imports — a
 nested definition never becomes reachable from outside.
 
-An `if`/`else` branch and a `while` body get a frame of their own too
-(`FrameKind::Block`), which is what makes a block's `let` block-scoped without
-making a loop body forget the call it runs in: a body sees the enclosing call's
-locals and can `set` them, but its own bindings are gone after the `endif` and
-fresh on every iteration.
+An `if`/`else` branch, a `while` body and a `for` body get a frame of their own
+too (`FrameKind::Block`), which is what makes a block's `let` block-scoped
+without making a loop body forget the call it runs in: a body sees the enclosing
+call's locals and can `set` them, but its own bindings are gone after the
+`endif` and fresh on every iteration.
 
 A host can read the stack while a script runs, from a native word:
 

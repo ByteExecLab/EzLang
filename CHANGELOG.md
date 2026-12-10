@@ -6,8 +6,8 @@ The first release of the embeddable EzLang engine.
 
 ### Language
 
-- Postfix, stack-based execution with user-defined words, `while`, `if`/`else`,
-  `break`, `continue` and `return`.
+- Postfix, stack-based execution with user-defined words, `while`, `for`,
+  `if`/`else`, `break`, `continue` and `return`.
 - Frame-local `let`/`set`, per-module global environments (`var`, `@name`,
   `! name`), tables, userdata and imported modules.
 - A `word` defined inside a call is lexical to that call: it shadows a module
@@ -28,7 +28,7 @@ The first release of the embeddable EzLang engine.
 ### VM
 
 - The bytecode VM agrees with the interpreter on every script the test suite
-  runs: **38/38 scripts, 0 recorded gaps**.
+  runs: **47/47 scripts, 0 recorded gaps**.
 - Runtime limits are enforced on the VM as well as the interpreter.
 - Nested words, module environments, blocks-as-frames, tables, natives and
   control flow all match the interpreter.
@@ -47,4 +47,8 @@ The first release of the embeddable EzLang engine.
 - Made the VM honour runtime resource limits.
 - Bound nested words per call on the VM and restored root-module globals.
 - Made boolean literals integers on the VM, matching the interpreter.
+- Added `start limit for name ... end`, a half-open counted loop with an `int`
+  start and limit, on both engines.
+- Fixed `break`/`continue` inside an `if` inside a `while` dropping the wrong
+  number of block frames.
 - Removed the last engine-side writes to `std::cerr`.

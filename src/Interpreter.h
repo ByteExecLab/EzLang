@@ -70,7 +70,7 @@ enum class ControlSignal {
     Return, ///< Return from the current user-defined word.
 };
 
-enum class BlockKind { If, While, Word };
+enum class BlockKind { If, While, Word, For };
 struct BlockFrame {
     BlockKind kind;
     Token startToken;
@@ -717,7 +717,7 @@ private:
      * The scope covers one execution of the body, not the block's source text:
      * a loop runs its body in a new frame every iteration.
      */
-    ControlSignal executeBlockScoped(const std::vector<Token>& block, const Token& opener);
+    ControlSignal executeBlockScoped(const std::vector<Token>& block, const Token& opener, const std::string* bindName = nullptr, const StackValue* bindValue = nullptr);
 
     /**
      * Looks a name up in the current frame and, for a block body, the frames it
@@ -1237,6 +1237,10 @@ private:
      * @throws std::runtime_error If the stack underflow's during condition evaluation.
      */
     void executeWhile();
+
+    void executeFor();
+
+    void checkRuntime();
 
     /**
      * Renders a value to the host I/O sink.
