@@ -1,0 +1,13 @@
+word whileNested 0
+    2 while dup 0 > do
+        word emit 0
+            "while" print
+        end
+
+        emit
+        1 -
+    end
+    drop
+end
+
+whileNested

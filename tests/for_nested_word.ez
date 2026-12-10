@@ -1,0 +1,12 @@
+word forNested 0
+    0 2 for i
+        word emit 0
+            "for" print
+        end
+
+        i print
+        emit
+    end
+end
+
+forNested

@@ -827,7 +827,7 @@ namespace {
                     tokens.begin() + static_cast<long>(bodyTokenEnd));
                 compileInto(program, body, nameConstants, words, natives, wordsElsewhere,
                             globalsHere, globalsElsewhere, loops, wordDepth,
-                            blockDepth + 1, tokenOffset);
+                            blockDepth + 1, tokenOffset + bodyTokenStart);
                 for (std::size_t i = bodyStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += bodyTokenStart;
                 }
@@ -921,7 +921,7 @@ namespace {
                     tokens.begin() + static_cast<long>(parts.endToken));
                 compileInto(program, body, nameConstants, words, natives, wordsElsewhere,
                             globalsHere, globalsElsewhere, loops, wordDepth,
-                            blockDepth + 2, tokenOffset);
+                            blockDepth + 2, tokenOffset + parts.bodyStart);
                 for (std::size_t i = bodyCodeStart; i < program.code.size(); ++i) {
                     program.tokenIndex[i] += parts.bodyStart;
                 }
