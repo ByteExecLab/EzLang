@@ -1,0 +1,8 @@
+; A `const` is a module global wherever it is declared, so one declared inside
+; a word is still readable after the word returns.
+word declare 0
+    41 const answer
+end
+
+declare
+@answer print

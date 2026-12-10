@@ -1,0 +1,11 @@
+; `N const name` declares a global that `!` may not overwrite. It is read like
+; any other global, through `@name`, including from inside a word.
+7 const x
+@x print
+
+word show 0
+    @x print
+end
+
+show
+@x 2 * print

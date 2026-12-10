@@ -437,9 +437,11 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     // local read, which is why the compiler has to be told about the natives.
     std::unordered_set<std::string> natives(nativeNames.begin(), nativeNames.end());
 
-    // Which globals each module declares, from the `var` forms the tokens spell.
+    // Which globals each module declares, from the `var` and `const` forms the
+    // tokens spell.
     for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
-        if (tokens[i].type != TokenType::VAR || tokens[i + 1].type != TokenType::IDENTIFIER) {
+        if ((tokens[i].type != TokenType::VAR && tokens[i].type != TokenType::CONST) ||
+            tokens[i + 1].type != TokenType::IDENTIFIER) {
             continue;
         }
         // A global is a module's own: the same name in two modules is two
@@ -978,6 +980,12 @@ namespace {
                 emit(Instruction(OpCode::PRINT), tokenIndex);
                 break;
             }
+            // The debug dump: the VM renders it with the same helper as the
+            // interpreter, so both write identical text to the host sink.
+            case TokenType::TRACE: {
+                emit(Instruction(OpCode::TRACE), tokenIndex);
+                break;
+            }
             // The header of a body being compiled in place: it declares
             // nothing, because the word was declared by the program's own pass.
             case TokenType::WORD_BODY_OPEN: {
@@ -1166,6 +1174,25 @@ namespace {
                 }
                 const auto& name = std::get<std::string>(tokens[tokenIndex + 1].value);
                 emit(Instruction::inModule(Instruction(OpCode::GLOBAL_DEFINE, 0, nameConstant(name)),
+                                           moduleIndex(program, token.module)),
+                     tokenIndex);
+                ++tokenIndex; // the name is part of this instruction
+                break;
+            }
+            case TokenType::CONST: {
+                // `N const x` takes the name from the token that follows, the
+                // same way the interpreter consumes it.
+                if (tokenIndex + 1 >= tokens.size() ||
+                    tokens[tokenIndex + 1].type != TokenType::IDENTIFIER) {
+                    throw EzException(EzError{
+                        .phase = EzErrorPhase::Runtime,
+                        .message = "compileToBytecode: expected an identifier after 'const'",
+                        .module = token.module, .line = token.line, .column = token.column,
+                        .snippet = {}
+                    });
+                }
+                const auto& name = std::get<std::string>(tokens[tokenIndex + 1].value);
+                emit(Instruction::inModule(Instruction(OpCode::GLOBAL_DEFINE_CONST, 0, nameConstant(name)),
                                            moduleIndex(program, token.module)),
                      tokenIndex);
                 ++tokenIndex; // the name is part of this instruction

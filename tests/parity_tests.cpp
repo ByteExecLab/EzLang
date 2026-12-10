@@ -353,12 +353,63 @@ namespace {
             {"var with an empty stack",
              "var x\n",
              "expected an initial value"},
+            {"const twice",
+             "0 const x\n1 const x\n",
+             "has already been defined"},
+            {"const with an empty stack",
+             "const x\n",
+             "expected an initial value"},
+            {"assign to a const",
+             "0 const x\n1 ! x\n",
+             "Cannot assign to const"},
             {"read a global nothing defined",
              "@nope\n",
              "Undefined variable"},
             {"write a global nothing defined",
              "5 ! nope\n",
              "Undefined variable"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(!interpreted.ok, testCase.name + ": the interpreter should refuse this");
+            check(!vm.ok, testCase.name + ": the VM should refuse this too");
+            check(interpreted.message.find(testCase.expected) != std::string::npos,
+                  testCase.name + ": the interpreter's message should say '" + testCase.expected +
+                      "', was '" + interpreted.message + "'");
+            check(vm.message.find(testCase.expected) != std::string::npos,
+                  testCase.name + ": the VM's message should say '" + testCase.expected +
+                      "', was '" + vm.message + "'");
+        }
+    }
+
+    /**
+     * Both engines refuse the same arithmetic mistakes, with the same words.
+     *
+     * `%` is int-only and checks its type before its divisor, so a float or a
+     * string reports the type mistake even when the right operand is zero. The
+     * VM once dropped such a pair without pushing or throwing, which is the
+     * silent corruption these cases pin shut.
+     */
+    void bothEnginesRefuseTheSameArithmeticMistakes() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"modulo of a float",
+             "1.5 2 %\n",
+             "Modulo only supported for INT types"},
+            {"modulo of a string",
+             "\"one\" 2 %\n",
+             "Modulo only supported for INT types"},
+            {"modulo by zero",
+             "5 0 %\n",
+             "Modulo by zero"},
         };
 
         for (const auto& testCase : cases) {
@@ -765,6 +816,7 @@ int main() {
 
     theInterpreterAndTheVmAgreeOnEveryScript();
     bothEnginesRefuseTheSameVariableMistakes();
+    bothEnginesRefuseTheSameArithmeticMistakes();
     bothEnginesRefuseTheSameControlFlowMistakes();
     bothEnginesReturnTheSameWay();
     bothEnginesCallTheSameNatives();

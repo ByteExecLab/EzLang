@@ -37,6 +37,9 @@ public:
         // One set of globals per module the program was built from, so an
         // instruction's module index is all the VM needs to tell them apart.
         m_moduleGlobals.resize(m_program.modules.empty() ? 1 : m_program.modules.size());
+        // The names each module declared with `const`, kept beside its globals
+        // so a write to one can be refused.
+        m_moduleConstNames.resize(m_program.modules.empty() ? 1 : m_program.modules.size());
 
         // The frame the program's own code runs in. Its module is the root,
         // which is not necessarily index 0: a program that starts with an
@@ -213,8 +216,19 @@ private:
      */
     std::vector<std::unordered_map<std::string, StackValue>> m_moduleGlobals;
 
+    /**
+     * Each module's `const` names, parallel to `m_moduleGlobals`.
+     *
+     * A `const` is a global that `value ! name` may not overwrite, so the
+     * defining module remembers the name and `GLOBAL_SET` checks it.
+     */
+    std::vector<std::unordered_set<std::string>> m_moduleConstNames;
+
     /** The globals an instruction with this module index reads and writes. */
     [[nodiscard]] std::unordered_map<std::string, StackValue>& globalsFor(const Instruction& ins);
+
+    /** The `const` names of the module an instruction means. */
+    [[nodiscard]] std::unordered_set<std::string>& constNamesFor(const Instruction& ins);
     [[nodiscard]] const StackValue* findVisibleGlobal(std::size_t from, const std::string& name) const;
     void collectVisibleGlobals(std::size_t from, const std::string& name,
                                std::unordered_set<std::size_t>& visited,

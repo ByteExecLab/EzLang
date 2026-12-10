@@ -457,7 +457,7 @@ trace frames.
 | Tool | Does |
 | --- | --- |
 | `print` | Writes the top value through the host sink |
-| `trace` | Prints the current value stack with each entry's type and value (interpreter only) |
+| `trace` | Prints the current value stack with each entry's type and value |
 | `--dump-tokens` | Prints the token stream before execution |
 
 ```ezlang
@@ -717,7 +717,7 @@ ctest --test-dir build --output-on-failure
 | `ezlang_runtime_tests` | `EzRuntime`: protected calls, root-module context, defining-module state, imports, state hygiene, and every runtime limit on both engines |
 | `ezlang_host_io_tests` | The host boundary: silence without a sink, `EzHostIo` output and input, CLI parsing and exit codes |
 | `ezlang_error_tests` | The error contract: every phase as one `EzError`, through throwing and protected entry points, including VM and host-function failures |
-| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **47/47 agree, 0 known gaps** |
+| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **52/52 agree, 0 known gaps** |
 | `ezlang_embed_*` | The runnable examples, which double as smoke tests |
 
 Language-level tests are `.ez` scripts in `tests/` compared against their `.out`

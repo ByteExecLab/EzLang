@@ -28,7 +28,7 @@ The first release of the embeddable EzLang engine.
 ### VM
 
 - The bytecode VM agrees with the interpreter on every script the test suite
-  runs: **47/47 scripts, 0 recorded gaps**.
+  runs: **52/52 scripts, 0 recorded gaps**.
 - Runtime limits are enforced on the VM as well as the interpreter.
 - Nested words, module environments, blocks-as-frames, tables, natives and
   control flow all match the interpreter.
@@ -51,4 +51,8 @@ The first release of the embeddable EzLang engine.
   start and limit, on both engines.
 - Fixed `break`/`continue` inside an `if` inside a `while` dropping the wrong
   number of block frames.
+- Fixed the VM's `%` silently dropping non-int operands; it now refuses them,
+  and a zero divisor, with the interpreter's messages.
+- Added `const` on the VM as a module-global binding that `value ! name` refuses,
+  and `trace` with byte-identical output on both engines.
 - Removed the last engine-side writes to `std::cerr`.

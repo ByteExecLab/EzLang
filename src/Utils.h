@@ -3,6 +3,7 @@
 
 #include <ostream>
 #include <string>
+#include <vector>
 
 #include "Common.h"
 
@@ -12,6 +13,14 @@ public:
     static bool bothInt(const StackValue& a, const StackValue& b);
     static double toDouble(const StackValue& value);
     static std::string toDisplayString(const StackValue& value, bool quoteStrings = true);
+
+    /**
+     * Renders the `trace` debug word's stack dump.
+     *
+     * Both engines write this text, so it lives here to keep the two outputs
+     * byte-identical rather than copied in each.
+     */
+    static std::string traceText(const std::vector<StackValue>& values);
 
     /**
      * Renders a value to a std::ostream.

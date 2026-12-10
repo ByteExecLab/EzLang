@@ -6,8 +6,9 @@ EzLang's host boundary is `EzEngine` + `EzRuntime`: compile a reusable
 `EzCompiledProgram`, create a runtime, register capabilities, initialize once,
 and call words as needed. The interpreter is the reference embedding backend;
 the VM is a one-shot execution path that agrees with it on every script in
-`tests/` (parity: 47/47, no recorded gaps). Two interpreter-only features,
-`const` declarations and the `trace` debug word, are outside the parity suite.
+`tests/` (parity: 52/52, no recorded gaps). Every feature the interpreter runs
+is now part of the parity suite, including `const` declarations and the `trace`
+debug word.
 
 ## Contents
 

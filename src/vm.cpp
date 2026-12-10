@@ -96,6 +96,18 @@ std::unordered_map<std::string, StackValue>& VM::globalsFor(const Instruction& i
     return m_moduleGlobals[index];
 }
 
+std::unordered_set<std::string>& VM::constNamesFor(const Instruction& ins) {
+    // Sized with `m_moduleGlobals` at construction, so the same index is valid.
+    if (m_moduleConstNames.empty()) {
+        m_moduleConstNames.emplace_back();
+    }
+    const std::size_t index = ins.argModule < 0 ? 0 : static_cast<std::size_t>(ins.argModule);
+    if (index >= m_moduleConstNames.size()) {
+        throw fail("[VM]: Invalid module index for a const");
+    }
+    return m_moduleConstNames[index];
+}
+
 void VM::leaveBlockFrame() {
     if (m_blockFrameIndex.empty()) {
         return;
@@ -958,6 +970,11 @@ void VM::run() {
                 if (!globals.contains(name)) {
                     throw fail("[VM]: Undefined variable '" + name + "'");
                 }
+                // A `const` is a global that is readable but not writable. The
+                // check comes before the pop, as in the interpreter.
+                if (constNamesFor(ins).contains(name)) {
+                    throw fail("[VM]: Cannot assign to const '" + name + "'");
+                }
                 if (m_stack.empty()) {
                     throw fail("[VM]: Cannot store variable: Stack is empty");
                 }
@@ -977,6 +994,22 @@ void VM::run() {
                 }
 
                 globals.emplace(name, m_stack.pop());
+                advanceIP();
+                break;
+            }
+            case OpCode::GLOBAL_DEFINE_CONST: {
+                const std::string& name = nameAt(ins, "GLOBAL_DEFINE_CONST");
+                auto& globals = globalsFor(ins);
+                if (globals.contains(name)) {
+                    throw fail("[VM]: Variable '" + name + "' has already been defined");
+                }
+                if (m_stack.empty()) {
+                    throw fail("[VM]: Cannot define a variable: expected an initial value on the stack before 'const'");
+                }
+
+                globals.emplace(name, m_stack.pop());
+                // Remember the name so `value ! name` can refuse it later.
+                constNamesFor(ins).insert(name);
                 advanceIP();
                 break;
             }
@@ -1165,6 +1198,13 @@ void VM::run() {
 
                 const auto v = m_stack.pop();
                 m_hostIo.tryWrite(Utils::toDisplayString(v) + "\n");
+                ++m_ip;
+                break;
+            }
+            // The debug dump: same text as the interpreter's `trace`, from the
+            // shared formatter, written to the host sink.
+            case OpCode::TRACE: {
+                m_hostIo.tryWrite(Utils::traceText(m_stack.getContents()));
                 ++m_ip;
                 break;
             }

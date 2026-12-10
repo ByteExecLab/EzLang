@@ -816,47 +816,8 @@ void Interpreter::executeIntLiteral() {
 void Interpreter::executeTrace() {
     consume(TokenType::TRACE, "Expected Trace");
 
-    std::string out;
-    auto put = [&out](const std::string& text) { out += text; };
-
-    put("\n[TRACE] Current Stack State:\n");
-    put("-------------------------------------\n");
-    put("Index     Type      Value\n");
-    put("-------------------------------------\n");
-
-    const auto values = m_stack.getContents(); // safer than using pop()
-
-    for (size_t i = 0; i < values.size(); ++i) {
-        std::string row = std::to_string(i);
-        row.resize(std::max<size_t>(row.size(), 10), ' ');
-        out += row;
-
-        std::visit([&out]<typename T0>(T0&& v) {
-            using T = std::decay_t<T0>;
-            if constexpr (std::is_same_v<T, int>) {
-                std::string type = "int";
-                type.resize(10, ' ');
-                out += type + std::to_string(v);
-            } else if constexpr (std::is_same_v<T, std::string>) {
-                std::string type = "string";
-                type.resize(10, ' ');
-                out += type + '"' + v + '"';
-            }
-        }, values[i]);
-
-        out += '\n';
-    }
-
-    if (values.empty()) {
-        put("[empty stack]\n");
-    }
-
-    put("-------------------------------------\n");
-    put("Top of stack is at index: ");
-    put(std::to_string(values.empty() ? 0 : values.size() - 1));
-    put("\n\n");
-
-    m_hostIo.tryWrite(out);
+    // `getContents()` copies, so this never disturbs the stack being shown.
+    m_hostIo.tryWrite(Utils::traceText(m_stack.getContents()));
 }
 
 void Interpreter::executeContinue() {

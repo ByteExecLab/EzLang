@@ -35,6 +35,9 @@ enum class OpCode {
     // Print
     PRINT,
 
+    // Debug: dump the stack, as the interpreter's `trace` word does.
+    TRACE,
+
     // Control Flow
     JUMP,
     JUMP_IF_FALSE,
@@ -131,6 +134,7 @@ enum class OpCode {
     GLOBAL_GET,
     GLOBAL_SET,
     GLOBAL_DEFINE,
+    GLOBAL_DEFINE_CONST,
 
     // End program
     HLT,
@@ -297,6 +301,7 @@ inline const char* toString(OpCode op) {
         case OpCode::NOT:           return "NOT";
         case OpCode::ZERO_CHECK:    return "ZERO_CHECK";
         case OpCode::PRINT:         return "PRINT";
+        case OpCode::TRACE:         return "TRACE";
         case OpCode::JUMP:          return "JUMP";
         case OpCode::JUMP_IF_FALSE: return "JUMP_IF_FALSE";
         case OpCode::NATIVE_CALL:   return "NATIVE_CALL";
@@ -324,6 +329,7 @@ inline const char* toString(OpCode op) {
         case OpCode::GLOBAL_GET:    return "GLOBAL_GET";
         case OpCode::GLOBAL_SET:    return "GLOBAL_SET";
         case OpCode::GLOBAL_DEFINE: return "GLOBAL_DEFINE";
+        case OpCode::GLOBAL_DEFINE_CONST: return "GLOBAL_DEFINE_CONST";
         case OpCode::HLT:           return "HLT";
     }
     return "<unknown-opcode>";

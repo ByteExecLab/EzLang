@@ -1222,23 +1222,23 @@ Call frames:
 `EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm`
 compiles the same tokens to bytecode and runs them as a **one-shot** execution
 path; reusable runtimes are the interpreter path. Both engines agree on every
-script in the test suite — **47/47 scripts, 139/139 checks, 0 known gaps** — and
+script in the test suite — **52/52 scripts, 163/163 checks, 0 known gaps** — and
 `ezlang_parity_tests` fails when they diverge.
 
-The VM runs literals, arithmetic, `print`, the variable forms (`let`, `set`,
-`var`, `@name`, `value ! name`), word definitions and calls,
-`if`/`else`/`endif`, `while`/`do`/`end`, `start limit for name ... end`,
-`break`, `continue`, `return`, the six
-comparisons, the stack shufflers, table literals and accessors, block frames,
-and the host's native words. It follows the interpreter's rules for all of them:
+The VM runs literals, arithmetic (including int-only `%`), `print`, the variable
+forms (`let`, `set`, `var`, `const`, `@name`, `value ! name`), word definitions
+and calls, `if`/`else`/`endif`, `while`/`do`/`end`, `start limit for name ...
+end`, `break`, `continue`, `return`, the six comparisons, the stack shufflers,
+table literals and accessors, block frames, the `trace` debug word, and the
+host's native words. It follows the interpreter's rules for all of them:
 a frame per call, `let` refusing a rebind, `set` reaching only a local it can
-see, globals only through their explicit syntax, arity checked at the call site,
-and a call-depth limit.
+see, globals only through their explicit syntax, a `const` refusing assignment,
+arity checked at the call site, and a call-depth limit.
 
-Two features remain interpreter-only: `const` declarations and the `trace`
-debug word. The VM refuses them with
-`compileToBytecode: unsupported token <TOKEN>`, and neither is part of the
-parity scripts.
+`trace` writes its dump through `EzHostIo`, and both engines render it with the
+same formatter, so the text is byte-identical. Every token the tokenizer
+produces is now understood by the compiler; what remains are the context checks,
+such as `return` outside a word.
 
 `tests/parity_tests.cpp` runs every script in `tests/` on both engines and
 compares the observable result, so any disagreement fails the suite.
@@ -1371,8 +1371,6 @@ Areas likely to expand next:
 
 - qualified module access and richer module tooling
 - per-module execution budgets (limits are currently per runtime, not per module)
-- VM support for the remaining interpreter-only features: `const` declarations
-  and the `trace` debug word
 - a reusable VM runtime alongside the interpreter path (the VM is one-shot)
 - bytecode caching for reusable compiled programs
 

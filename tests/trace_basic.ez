@@ -1,0 +1,12 @@
+; `trace` dumps the stack as it stands, without popping it. The rows are the
+; shared formatter's, so both engines write the same bytes; a dump inside a
+; counted loop shows the loop's counter is a local, not a stack value.
+1 "two" 3 trace
+
+0 2 for i
+    i i * trace
+end
+
+print
+print
+print

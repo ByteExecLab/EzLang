@@ -634,12 +634,15 @@ ok
     void vmFailuresAreStructuredErrors() {
         EzEngine engine;
 
-        // This needs a token the VM really cannot compile, and that list keeps
-        // shrinking: `swap` went, then `[ 1 ]`, then `.foo` - struct access,
-        // which now has its own opcode. `trace` is still unsupported. The test
-        // is about how a compile failure is reported, so it must keep failing
-        // for the reason it names: check the message, not just that it failed.
-        const auto program = engine.compile("trace", "vm.ez");
+        // This needs a token the VM really cannot compile, and that list kept
+        // shrinking until it was empty: `swap` went, then `[ 1 ]`, then `.foo`,
+        // then `trace` and `const` - so every token the tokenizer produces now
+        // compiles. What is left is a token the compiler refuses in context, and
+        // that is the case this checks: `return` outside a word is a compile
+        // failure, so it must still arrive as structured data. The test is about
+        // how a compile failure is reported, so it must keep failing for the
+        // reason it names: check the message, not just that it failed.
+        const auto program = engine.compile("return", "vm.ez");
 
         try {
             engine.runVm(program);
@@ -649,18 +652,18 @@ ok
             require(e.error().module == "vm.ez",
                     "a VM failure should name the module, got '" + e.error().module + "'");
             require(e.error().line == 1,
-                    "an unsupported token should be reported at line 1, got " +
+                    "a compile refusal should be reported at line 1, got " +
                     std::to_string(e.error().line));
-            require(e.error().message.find("unsupported token") != std::string::npos,
-                    "the failure should name the unsupported token, got '" +
+            require(e.error().message.find("used outside of a word") != std::string::npos,
+                    "the failure should say why the token is refused, got '" +
                     e.error().message + "'");
-            require(e.error().column != 0, "an unsupported token should carry a column");
+            require(e.error().column != 0, "a compile refusal should carry a column");
             return;
         } catch (const std::exception& e) {
             throw std::runtime_error("runVm threw a bare std::exception: " + std::string(e.what()));
         }
 
-        throw std::runtime_error("the VM should reject an unsupported token");
+        throw std::runtime_error("the VM should refuse `return` outside a word");
     }
 
     void vmRuntimeFailuresCarryTheirSourceLine() {
