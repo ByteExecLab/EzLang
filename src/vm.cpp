@@ -858,26 +858,20 @@ void VM::run() {
                 break;
             }
             case OpCode::MOD: {
-                // TODO: this assumes only int
                 StackValue r_value = m_stack.pop();
                 StackValue l_value = m_stack.pop();
 
-                // Mod by 0
-                if (const double denom = Utils::toDouble(r_value); denom == 0.0) {
-                    throw fail("[VM]: Division by zero");
+                // Modulo only for ints, checked before zero test, as in the interpreter
+                if (!Utils::bothInt(l_value, r_value)) {
+                    throw fail("[ERROR]: Modulo only supported for INT types");
                 }
 
-                if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
-                    if (Utils::bothInt(l_value, r_value)) {
-                        const int ia = std::get<int>(l_value);
-                        const int ib = std::get<int>(r_value);
-
-                         m_stack.push(ia % ib);
-                    }
+                const int ia = std::get<int>(l_value);
+                const int ib = std::get<int>(r_value);
+                if (ib == 0) {
+                    throw fail("[ERROR]: Modulo by zero");
                 }
-                else {
-                    throw fail("[VM]: Mismatched types for 'MOD' operation");
-                }
+                m_stack.push(ia % ib);
 
                 advanceIP();
                 break;
