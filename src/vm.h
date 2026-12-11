@@ -79,6 +79,9 @@ public:
     void chargeAllocation(std::size_t units, const std::string& operation);
     void checkRuntime();
 
+    std::optional<std::size_t> findVisibleGlobalOwners(std::size_t from, const std::string& name) const;
+    void collectVisibleGlobalOwners(std::size_t from, const std::string& name, std::unordered_set<std::size_t>& visited, std::vector<std::size_t>& found) const;
+
     // Runs until HALT or end of code.
     //
     // Failures are thrown as EzException carrying the module, line and column

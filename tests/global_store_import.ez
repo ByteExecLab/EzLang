@@ -1,0 +1,5 @@
+import { score, value } from "modules/left.ez"
+
+7 ! score
+@score print
+value print

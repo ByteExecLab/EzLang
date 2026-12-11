@@ -265,6 +265,64 @@ void VM::collectVisibleGlobals(const std::size_t from, const std::string& name,
     }
 }
 
+void VM::collectVisibleGlobalOwners(std::size_t from, const std::string &name, std::unordered_set<std::size_t> &visited, std::vector<std::size_t> &found) const {
+    for (const auto& link : m_program.moduleImports) {
+        if (link.fromModule != m_program.modules[from] || !isImportAllowed(link, name)) {
+            continue;
+        }
+
+        const auto target = std::ranges::find(m_program.modules, link.toModule);
+        if (target == m_program.modules.end()) {
+            continue;
+        }
+
+        const std::size_t to = static_cast<std::size_t>(target - m_program.modules.begin());
+        if (visited.contains(to) || !isExported(to, name)) {
+            continue;
+        }
+
+        auto branchVisited = visited;
+        branchVisited.insert(to);
+
+        if (m_moduleGlobals[to].contains(name)) {
+            if (std::ranges::find(found, to) == found.end()) {
+                found.push_back(to);
+            }
+            continue;
+        }
+
+        if (link.importAll) {
+            collectVisibleGlobalOwners(to, name, visited, found);
+        }
+    }
+}
+
+std::optional<std::size_t> VM::findVisibleGlobalOwners(std::size_t from, const std::string &name) const {
+    if (from < m_moduleGlobals.size() && m_moduleGlobals[from].contains(name)) {
+        return from;
+    }
+
+    if (from  >= m_program.modules.size()) {
+        return std::nullopt;
+    }
+
+    std::unordered_set<std::size_t> visited{from};
+    std::vector<std::size_t> found;
+    collectVisibleGlobalOwners(from, name, visited, found);
+
+    if (found.size() > 1) {
+        throw std::runtime_error(
+            "[INTERPRETER][ERROR]: Ambiguous import of '" + name +
+            "' in module '" + m_program.modules[from] + "'");
+    }
+
+    if (found.empty()) {
+        return std::nullopt;
+    }
+
+    return found.front();
+}
+
 const StackValue* VM::findVisibleGlobal(const std::size_t from, const std::string& name) const {
     if (from < m_moduleGlobals.size()) {
         if (const auto it = m_moduleGlobals[from].find(name); it != m_moduleGlobals[from].end()) {
@@ -965,21 +1023,35 @@ void VM::run() {
                 throw fail("[VM]: Undefined variable '" + name + "'");
             }
             case OpCode::GLOBAL_SET: {
-                const std::string& name = nameAt(ins, "GLOBAL_SET");
-                auto& globals = globalsFor(ins);
-                if (!globals.contains(name)) {
-                    throw fail("[VM]: Undefined variable '" + name + "'");
-                }
-                // A `const` is a global that is readable but not writable. The
-                // check comes before the pop, as in the interpreter.
-                if (constNamesFor(ins).contains(name)) {
-                    throw fail("[VM]: Cannot assign to const '" + name + "'");
-                }
                 if (m_stack.empty()) {
                     throw fail("[VM]: Cannot store variable: Stack is empty");
                 }
 
-                globals[name] = m_stack.pop();
+                const std::string& name = nameAt(ins, "GLOBAL_SET");
+                const std::size_t from =
+                    ins.argModule < 0 ? 0 : static_cast<std::size_t>(ins.argModule);
+
+                std::optional<std::size_t> owner;
+                try {
+                    owner = findVisibleGlobalOwners(from, name);
+                } catch (const std::exception& e) {
+                    throw fail(e.what());
+                }
+
+                if (!owner) {
+                    throw fail("[VM]: Undefined variable '" + name + "'");
+                }
+
+                if (m_moduleConstNames[*owner].contains(name)) {
+                    throw fail("[VM]: Cannot assign to const '" + name + "'");
+                }
+
+                auto target = m_moduleGlobals[*owner].find(name);
+                if (target == m_moduleGlobals[*owner].end()) {
+                    throw fail("[VM]: Undefined variable '" + name + "'");
+                }
+
+                target->second = m_stack.pop();
                 advanceIP();
                 break;
             }
