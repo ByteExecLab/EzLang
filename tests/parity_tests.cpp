@@ -84,6 +84,52 @@ namespace {
 
         EzEngineConfig config;
         config.nativeRegistrars = {registerStdIo};
+        config.importResolver = [](const std::string& fromModule,
+                                   const std::string& requested) {
+            fs::path testsDir;
+#ifdef EZLANG_SOURCE_DIR
+            if (fs::is_directory(fs::path(EZLANG_SOURCE_DIR) / "tests")) {
+                testsDir = fs::path(EZLANG_SOURCE_DIR) / "tests";
+            }
+#endif
+            if (testsDir.empty()) {
+                fs::path dir = fs::current_path();
+                for (int up = 0; up < 6; ++up) {
+                    if (fs::is_directory(dir / "tests")) {
+                        testsDir = dir / "tests";
+                        break;
+                    }
+                    dir = dir.parent_path();
+                }
+            }
+
+            fs::path from = testsDir;
+            if (!fromModule.empty()) {
+                for (const auto& candidate : fs::recursive_directory_iterator(testsDir)) {
+                    if (candidate.is_regular_file() &&
+                        candidate.path().filename().string() == fromModule) {
+                        from = candidate.path();
+                        break;
+                    }
+                }
+            }
+
+            fs::path resolved = from.parent_path() / requested;
+            if (!std::ifstream(resolved, std::ios::binary)) {
+                resolved = testsDir / requested;
+            }
+            if (!std::ifstream(resolved, std::ios::binary) &&
+                requested.find('/') == std::string::npos &&
+                requested.find("\\") == std::string::npos) {
+                resolved = testsDir / "modules" / requested;
+            }
+
+            std::ifstream file(resolved, std::ios::binary);
+            std::ostringstream text;
+            text << file.rdbuf();
+            return EzLoadedModule{.moduleName = resolved.filename().string(),
+                                  .source = text.str()};
+        };
         EzEngine engine(config);
 
         EzCompiledProgram compiled;
@@ -362,6 +408,15 @@ namespace {
             {"assign to a const",
              "0 const x\n1 ! x\n",
              "Cannot assign to const"},
+            {"assign to an imported const",
+             "import { locked } from \"modules/const_global.ez\"\n1 ! locked\n",
+             "Cannot assign to const"},
+            {"write an unexported imported global",
+             "import { score } from \"modules/right.ez\"\n1 ! hidden-global\n",
+             "Undefined variable"},
+            {"write an ambiguous imported global",
+             "#\"modules/left.ez\"\n#\"modules/right.ez\"\n1 ! score\n",
+             "Ambiguous import of 'score'"},
             {"read a global nothing defined",
              "@nope\n",
              "Undefined variable"},
