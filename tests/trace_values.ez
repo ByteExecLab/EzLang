@@ -1,0 +1,3 @@
+; `trace` renders every value kind producible from scripts.
+1 "two" 3.5 [ ] 0 table-get [ 9 ] { "k" 1 } trace
+drop drop drop drop drop drop drop

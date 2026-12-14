@@ -74,19 +74,31 @@ std::string Utils::traceText(const std::vector<StackValue>& values) {
         row.resize(std::max<size_t>(row.size(), 10), ' ');
         out += row;
 
-        std::visit([&out]<typename T0>(T0&& v) {
-            using T = std::decay_t<T0>;
-            if constexpr (std::is_same_v<T, int>) {
-                std::string type = "int";
-                type.resize(10, ' ');
-                out += type + std::to_string(v);
+        const std::string type = std::visit([](const auto& v) -> std::string {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, std::monostate>) {
+                return "nil";
+            } else if constexpr (std::is_same_v<T, int>) {
+                return "int";
+            } else if constexpr (std::is_same_v<T, double>) {
+                return "double";
             } else if constexpr (std::is_same_v<T, std::string>) {
-                std::string type = "string";
-                type.resize(10, ' ');
-                out += type + '"' + v + '"';
+                return "string";
+            } else if constexpr (std::is_same_v<T, bool>) {
+                return "bool";
+            } else if constexpr (std::is_same_v<T, EzTablePtr>) {
+                return "table";
+            } else if constexpr (std::is_same_v<T, EzUserDataPtr>) {
+                return "userdata";
+            } else {
+                return "unknown";
             }
         }, values[i]);
 
+        std::string paddedType = type;
+        paddedType.resize(10, ' ');
+        out += paddedType;
+        out += Utils::toDisplayString(values[i], true);
         out += '\n';
     }
 
