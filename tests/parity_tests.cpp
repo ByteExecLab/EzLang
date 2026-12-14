@@ -465,6 +465,62 @@ namespace {
             {"modulo by zero",
              "5 0 %\n",
              "Modulo by zero"},
+
+            {"add int and string",
+             "99 \"x\" +\n",
+             "Mismatched types for + operation"},
+            {"add string and int",
+             "\"x\" 99 +\n",
+             "Mismatched types for + operation"},
+            {"add float and string",
+             "1.5 \"x\" +\n",
+             "Mismatched types for + operation"},
+            {"add nil and int",
+             "[ ] 0 table-get 1 +\n",
+             "Mismatched types for + operation"},
+
+            {"subtract two strings",
+             "\"x\" \"y\" -\n",
+             "Mismatched types for - operation"},
+            {"subtract int and string",
+             "99 \"x\" -\n",
+             "Expected numeric value, got non-numeric type"},
+            {"subtract string and int",
+             "\"x\" 99 -\n",
+             "Expected numeric value, got non-numeric type"},
+            {"subtract nil and int",
+             "[ ] 0 table-get 1 -\n",
+             "Expected numeric value, got non-numeric type"},
+
+            {"multiply two strings",
+             "\"x\" \"y\" *\n",
+             "Mismatched types for * operation"},
+            {"multiply int and string",
+             "99 \"x\" *\n",
+             "Expected numeric value, got non-numeric type"},
+            {"multiply string and int",
+             "\"x\" 99 *\n",
+             "Expected numeric value, got non-numeric type"},
+
+            {"divide two strings",
+             "\"x\" \"y\" /\n",
+             "Mismatched types for / operation"},
+            {"divide int and string",
+             "99 \"x\" /\n",
+             "Expected numeric value, got non-numeric type"},
+            {"divide string and int before zero check",
+             "\"x\" 0 /\n",
+             "Expected numeric value, got non-numeric type"},
+
+            {"divide int by zero",
+             "5 0 /\n",
+             "Division by zero"},
+            {"divide float by zero",
+             "5.0 0.0 /\n",
+             "Division by zero"},
+            {"divide int by float zero",
+             "99 0.0 /\n",
+             "Division by zero"},
         };
 
         for (const auto& testCase : cases) {
@@ -479,6 +535,8 @@ namespace {
             check(vm.message.find(testCase.expected) != std::string::npos,
                   testCase.name + ": the VM's message should say '" + testCase.expected +
                       "', was '" + vm.message + "'");
+            check(interpreted.message == vm.message,
+                testCase.name + ": both engines should report the same full message");
         }
     }
 

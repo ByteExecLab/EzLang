@@ -186,6 +186,14 @@ EzException VM::fail(const std::string& message) const {
     });
 }
 
+double VM::numberOrFail(const StackValue& value) const {
+    try {
+        return Utils::toDouble(value);
+    } catch (const std::exception& e) {
+        throw fail(e.what());
+    }
+}
+
 const std::string& VM::nameAt(const Instruction& ins, const char* opcode) const {
     const auto index = ins.argIndex;
     if (index < 0 || static_cast<std::size_t>(index) >= m_program.constants.size()) {
@@ -842,7 +850,7 @@ void VM::run() {
                     }
                 }
                 else {
-                    throw fail("[VM]: Mismatched types for 'ADD' operation");
+                    throw fail("[ERROR]: Mismatched types for + operation");
                 }
 
                 advanceIP();
@@ -852,21 +860,18 @@ void VM::run() {
                 StackValue r_value = m_stack.pop(); // TOP
                 StackValue l_value = m_stack.pop(); // Below TOP
 
-                if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
-                    if (Utils::bothInt(l_value, r_value)) {
-                        const int ia = std::get<int>(l_value);
-                        const int ib = std::get<int>(r_value);
-                        m_stack.push(ia - ib);
-                    }
-                    else {
-                        const double la = Utils::toDouble(l_value);
-                        const double ra = Utils::toDouble(r_value);
-
-                        m_stack.push(la - ra);
-                    }
+                if (!Utils::isNumber(l_value) && !Utils::isNumber(r_value)) {
+                    throw fail("[ERROR]: Mismatched types for - operation");
+                }
+                if (Utils::bothInt(l_value, r_value)) {
+                    const int ia = std::get<int>(l_value);
+                    const int ib = std::get<int>(r_value);
+                    m_stack.push(ia - ib);
                 }
                 else {
-                    throw fail("[VM]: Mismatched types for 'SUB' operation");
+                    const double la = numberOrFail(l_value);
+                    const double ra = numberOrFail(r_value);
+                    m_stack.push(la - ra);
                 }
 
                 advanceIP();
@@ -876,22 +881,18 @@ void VM::run() {
                 StackValue r_value = m_stack.pop(); // TOP
                 StackValue l_value = m_stack.pop(); // Below TOP
 
-                if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
-                    if (Utils::bothInt(l_value, r_value)) {
-                        const int ia = std::get<int>(l_value);
-                        const int ib = std::get<int>(r_value);
-
-                        m_stack.push(ia * ib);
-                    }
-                    else {
-                        const double la = Utils::toDouble(l_value);
-                        const double ra = Utils::toDouble(r_value);
-
-                        m_stack.push(la * ra);
-                    }
+                if (!Utils::isNumber(l_value) && !Utils::isNumber(r_value)) {
+                    throw fail("[ERROR]: Mismatched types for * operation");
+                }
+                if (Utils::bothInt(l_value, r_value)) {
+                    const int ia = std::get<int>(l_value);
+                    const int ib = std::get<int>(r_value);
+                    m_stack.push(ia * ib);
                 }
                 else {
-                    throw fail("[VM]: Mismatched types for 'MUL' operation");
+                    const double la = numberOrFail(l_value);
+                    const double ra = numberOrFail(r_value);
+                    m_stack.push(la * ra);
                 }
 
                 advanceIP();
@@ -901,27 +902,22 @@ void VM::run() {
                 StackValue r_value = m_stack.pop();
                 StackValue l_value = m_stack.pop();
 
-                // Division by 0
-                if (const double denom = Utils::toDouble(r_value); denom == 0.0) {
-                    throw fail("[VM]: Division by zero");
+                if (!Utils::isNumber(l_value) && !Utils::isNumber(r_value)) {
+                    throw fail("[ERROR]: Mismatched types for / operation");
                 }
 
-                if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
-                    if (Utils::bothInt(l_value, r_value)) {
-                        const int ia = std::get<int>(l_value);
-                        const int ib = std::get<int>(r_value);
-
-                        m_stack.push(ia / ib);
-                    }
-                    else {
-                        const double la = Utils::toDouble(l_value);
-                        const double ra = Utils::toDouble(r_value);
-
-                        m_stack.push(la / ra);
-                    }
+                const double la = numberOrFail(l_value);
+                const double ra = numberOrFail(r_value);
+                if (ra == 0.0) {
+                    throw fail("[ERROR]: Division by zero");
                 }
-                else {
-                    throw fail("[VM]: Mismatched types for 'DIV' operation");
+
+                if (Utils::bothInt(l_value, r_value)) {
+                    const int ia = std::get<int>(l_value);
+                    const int ib = std::get<int>(r_value);
+                    m_stack.push(ia / ib);
+                } else {
+                    m_stack.push(la / ra);
                 }
 
                 advanceIP();

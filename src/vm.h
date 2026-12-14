@@ -108,6 +108,7 @@ private:
      * and position are built in one place.
      */
     [[nodiscard]] EzException fail(const std::string& message) const;
+    [[nodiscard]] double numberOrFail(const StackValue& value) const;
 
     /**
      * One running call, and the locals bound in it.
