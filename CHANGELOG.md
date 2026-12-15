@@ -23,6 +23,7 @@ The first release of the embeddable EzLang engine.
   and `record-set` map field names to checked pointer offsets.
 - JSON words `json-parse`/`json-stringify` map JSON values to tables, with nesting,
   string, container, and allocation limits shared by the interpreter and VM.
+- VM-backed `EzRuntime` path (`EzExecutionBackend::VM`) with the same runtime lifecycle/API as the interpreter backend (initialize, repeated word calls, globals/modules, limits).
 
 ### Embedding
 

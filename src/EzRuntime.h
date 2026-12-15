@@ -13,6 +13,8 @@
 #include "EzError.h"
 #include "EzHostIo.h"
 #include "Interpreter.h"
+#include "bytecode.h"
+#include "vm.h"
 
 struct EzCallResult {
     bool ok = false;
@@ -25,7 +27,8 @@ public:
     EzRuntime(const EzCompiledProgram& program,
               std::vector<EzNativeRegistrar> registrars = {},
               EzRuntimeLimits limits = {},
-              EzHostIo hostIo = {});
+              EzHostIo hostIo = {},
+              EzExecutionBackend backend = EzExecutionBackend::Interpreter);
 
     /**
      * Runs the program's top-level code.
@@ -139,6 +142,9 @@ private:
     void run();
     void applyRuntimeLimits();
     void prepareExecution();
+    void ensureVm();
+    void syncGlobalsToVm();
+    void syncGlobalsFromVm();
 
     EzCompiledProgram m_program;
     EzEnvironmentPtr m_globalEnv;
@@ -146,6 +152,9 @@ private:
     bool m_initialized = false;
     EzRuntimeLimits m_limits;
     EzHostIo m_hostIo;
+    EzExecutionBackend m_backend = EzExecutionBackend::Interpreter;
+    BytecodeProgram m_vmProgram;
+    std::unique_ptr<VM> m_vm;
 };
 
 #endif //EZLANG_EZRUNTIME_H

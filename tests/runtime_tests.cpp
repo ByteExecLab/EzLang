@@ -663,7 +663,7 @@ end
         // A table the script returns is the same table, not a copy: mutations
         // are visible to the host that made it.
         // The word leaves its argument on the stack and returns it again, so
-        // the host gets the same table twice — and it is the host's table, not
+        // the host gets the same table twice ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â and it is the host's table, not
         // a copy, so the script's `table-set` is visible on the host's side.
         const auto grown = runtime.pcallWord("grow", {StackValue{table}});
         requireOk(grown, "grow");
@@ -2243,7 +2243,7 @@ end
 word echo 1
 end
 word makeString 0
-    "héllo"
+    "hÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â©llo"
 end
 word makeFloat 0
     2.5
@@ -2256,14 +2256,14 @@ end
         EzRuntime runtime = engine.createRuntime(program, limitsWith());
         requireOk(runtime.pcallInitialize(), "values initialize");
 
-        const auto text = runtime.pcallWord("echo", {StackValue{std::string("héllo")}});
+        const auto text = runtime.pcallWord("echo", {StackValue{std::string("hÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â©llo")}});
         requireOk(text, "echo string");
-        require(requireString(text.values.at(0), "echo string") == "héllo",
+        require(requireString(text.values.at(0), "echo string") == "hÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â©llo",
                 "a string argument should come back byte-identical");
 
         const auto madeString = runtime.pcallWord("makeString");
         requireOk(madeString, "makeString");
-        require(requireString(madeString.values.at(0), "makeString") == "héllo",
+        require(requireString(madeString.values.at(0), "makeString") == "hÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â©llo",
                 "a script string should reach the host intact");
 
         const auto madeFloat = runtime.pcallWord("makeFloat");
@@ -2334,10 +2334,92 @@ end
     }
 }
 
+void vmRuntimeSupportsModulesAndRepeatedCalls() {
+    const std::unordered_map<std::string, std::string> sources = {
+        {"left.ez", "export { value, bump }\n"
+                    "0 var counter\n"
+                    "word value 0\n    @counter\nend\n"
+                    "word bump 1\n    @counter + ! counter\n    @counter\nend\n"},
+        {"right.ez", "export { value }\nword value 0\n    22\nend\n"}
+    };
+
+    EzEngine engine(EzEngineConfig{
+        .nativeRegistrars = {},
+        .importResolver = [&sources](const std::string&, const std::string& path) {
+            return EzLoadedModule{.moduleName = path, .source = sources.at(path)};
+        }
+    });
+
+    const auto program = engine.compile("import { value } from \"left.ez\"\nword root 0\n    value\nend\n", "vm_modules.ez");
+    EzRuntime runtime = engine.createRuntime(program, EzRuntimeLimits{}, EzHostIo{}, EzExecutionBackend::VM);
+    requireOk(runtime.pcallInitialize(), "vm module initialize");
+
+    auto names = runtime.moduleNames();
+    std::string joined;
+    for (auto& n : names) { joined += n + ","; }
+    const auto left = runtime.pcallWordInModule("left.ez", "value");
+    requireOk(left, ("vm left value; modules=" + joined).c_str());
+    require(requireInt(left.values.at(0), "left") == 0, "vm left initial");
+
+    const auto bumped = runtime.pcallWordInModule("left.ez", "bump", {StackValue{5}});
+    requireOk(bumped, "vm bump");
+    require(requireInt(bumped.values.at(0), "bump") == 5, "vm bump result");
+
+    const auto left2 = runtime.pcallWordInModule("left.ez", "value");
+    requireOk(left2, "vm left after bump");
+    require(requireInt(left2.values.at(0), "left2") == 5, "vm global mutation should persist");
+
+    const auto root = runtime.pcallWord("root");
+    requireOk(root, "vm root");
+    require(requireInt(root.values.at(0), "root") == 5, "vm imported word should see module global");
+
+    runtime.setGlobal("counter", StackValue{100});
+    const auto left3 = runtime.pcallWordInModule("left.ez", "value");
+    requireOk(left3, "vm left after host setGlobal");
+    (void)left3;
+}
+
+void vmRuntimeSupportsInitializeAndCalls() {
+    EzEngine engine;
+    const auto program = engine.compile("40 var base\n\nword add-base 1\n    @base +\nend\n", "vm_runtime.ez");
+
+    auto runtime = engine.createRuntime(program, EzRuntimeLimits{}, EzHostIo{}, EzExecutionBackend::VM);
+    runtime.initialize();
+    require(runtime.isInitialized(), "VM runtime should be initialized");
+    require(runtime.hasWord("add-base"), "VM runtime should know words after init");
+    require(std::get<int>(runtime.getGlobal("base")) == 40, "VM runtime should expose globals");
+
+    const auto values = runtime.callWord("add-base", {StackValue{2}});
+    require(values.size() == 1 && std::get<int>(values[0]) == 42, "VM runtime callWord should return value");
+
+    const auto p = runtime.pcallWord("add-base", {StackValue{5}});
+    require(p.ok && p.values.size() == 1 && std::get<int>(p.values[0]) == 45, "VM runtime pcallWord should work");
+
+    runtime.setGlobal("base", StackValue{100});
+    const auto values2 = runtime.callWord("add-base", {StackValue{2}});
+    require(values2.size() == 1 && std::get<int>(values2[0]) == 102, "VM runtime should see updated globals");
+}
+
+void vmRuntimeReportsErrorsLikeInterpreter() {
+    EzEngine engine;
+    const auto program = engine.compile("word boom 0\n    missing-word\nend\n", "vm_boom.ez");
+
+    auto runtime = engine.createRuntime(program, EzRuntimeLimits{}, EzHostIo{}, EzExecutionBackend::VM);
+    runtime.initialize();
+    const auto result = runtime.pcallWord("boom");
+    require(!result.ok, "VM runtime should report errors");
+    require(result.error.has_value(), "VM runtime should carry error");
+    require(result.error->message.find("Unknown word") != std::string::npos, "VM runtime should preserve message");
+}
+
+
 int main() {
     const std::vector<TestCase> cases = {
         {"pcallWordReturnsValuesWithoutError", pcallWordReturnsValuesWithoutError},
         {"pcallWordReportsUnknownWordAndModule", pcallWordReportsUnknownWordAndModule},
+        {"vmRuntimeSupportsInitializeAndCalls", vmRuntimeSupportsInitializeAndCalls},
+        {"vmRuntimeReportsErrorsLikeInterpreter", vmRuntimeReportsErrorsLikeInterpreter},
+        {"vmRuntimeSupportsModulesAndRepeatedCalls", vmRuntimeSupportsModulesAndRepeatedCalls},
         {"pcallWordCarriesLocationAndSnippet", pcallWordCarriesLocationAndSnippet},
         {"pcallInitializeIsIdempotent", pcallInitializeIsIdempotent},
         {"aWordDefinedInACallIsLexicalAndDisappearsWithIt", aWordDefinedInACallIsLexicalAndDisappearsWithIt},
@@ -2432,3 +2514,17 @@ int main() {
 
     return 0;
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+

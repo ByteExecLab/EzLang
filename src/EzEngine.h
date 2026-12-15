@@ -16,6 +16,11 @@
 class Interpreter;
 class EzRuntime;
 
+enum class EzExecutionBackend {
+    Interpreter,
+    VM
+};
+
 struct EzCompiledProgram {
     std::string moduleName;
     std::string source;
@@ -82,6 +87,15 @@ public:
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
                                           const EzRuntimeLimits& limits,
                                           EzHostIo hostIo) const;
+    [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
+                                          EzExecutionBackend backend) const;
+    [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
+                                          const EzRuntimeLimits& limits,
+                                          EzExecutionBackend backend) const;
+    [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
+                                          const EzRuntimeLimits& limits,
+                                          EzHostIo hostIo,
+                                          EzExecutionBackend backend) const;
 
     void runInterpreted(const EzCompiledProgram& program, const EzInterpreterSetup& extraSetup  = {}) const;
 

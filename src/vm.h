@@ -73,6 +73,8 @@ public:
         m_stack.setMaxDepth(limits.maxStackDepth);
     }
 
+    void setHostIo(EzHostIo hostIo) { m_hostIo = std::move(hostIo); }
+
     void ensureTableCapacity(std::size_t current, std::size_t additional,
                              const std::string& operation) const;
     void ensureStringBytes(std::size_t bytes, const std::string& operation) const;
@@ -88,7 +90,22 @@ public:
     // of the token that produced the failing instruction.
     void run();
 
+    std::vector<StackValue> callWord(const std::string& name, const std::vector<StackValue>& args = {});
+    std::vector<StackValue> callWordInModule(const std::string& moduleName, const std::string& name, const std::vector<StackValue>& args = {});
+
     Stack& stack() { return m_stack; }
+    const Stack& stack() const { return m_stack; }
+
+    [[nodiscard]] const std::vector<std::string>& modules() const { return m_program.modules; }
+    [[nodiscard]] std::unordered_map<std::string, StackValue>& moduleGlobals(std::size_t module) { return m_moduleGlobals.at(module); }
+    [[nodiscard]] const std::unordered_map<std::string, StackValue>& moduleGlobals(std::size_t module) const { return m_moduleGlobals.at(module); }
+    [[nodiscard]] std::unordered_set<std::string>& moduleConstNames(std::size_t module) { return m_moduleConstNames.at(module); }
+    [[nodiscard]] const std::unordered_set<std::string>& moduleConstNames(std::size_t module) const { return m_moduleConstNames.at(module); }
+    [[nodiscard]] bool hasNamedWord(const std::string& name) const;
+    [[nodiscard]] bool hasNamedWordInModule(const std::string& moduleName, const std::string& name) const;
+    [[nodiscard]] std::size_t instructionPointer() const { return m_ip; }
+    void resetForCall();
+    void resetRuntimeCounters() { m_instructionCount = 0; m_allocationUsed = 0; }
 
 private:
     void advanceIP();

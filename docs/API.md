@@ -47,6 +47,7 @@ only when you need lower-level access that has not been promoted yet.
   - [Error contract](#error-contract)
 - [Engine API](#engine-api)
   - [`EzEngineConfig`](#ezengineconfig)
+  - [`EzExecutionBackend`](#ezexecutionbackend)
   - [`EzEngine`](#ezengine)
   - [`EzHostIo`](#ezhostio)
 - [Runtime API](#runtime-api)
@@ -593,6 +594,20 @@ EzEngine engine(EzEngineConfig{
 });
 ```
 
+### `EzExecutionBackend`
+
+```cpp
+enum class EzExecutionBackend {
+    Interpreter,
+    VM
+};
+```
+
+Selects the execution engine used by an `EzRuntime`.
+
+- `Interpreter` (default): reference implementation.
+- `VM`: bytecode VM with the same `EzRuntime` lifecycle (`initialize`, `pcallRun`, `pcallWord/callWord`, globals/modules, repeated calls). The VM runs compiled bytecode while the runtime keeps host/native bindings and module/global state.
+
 ### `EzEngine`
 
 ```cpp
@@ -610,6 +625,15 @@ public:
     [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
                                           const EzRuntimeLimits& limits,
                                           EzHostIo hostIo) const;
+    [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
+                                          EzExecutionBackend backend) const;
+    [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
+                                          const EzRuntimeLimits& limits,
+                                          EzExecutionBackend backend) const;
+    [[nodiscard]] EzRuntime createRuntime(const EzCompiledProgram& program,
+                                          const EzRuntimeLimits& limits,
+                                          EzHostIo hostIo,
+                                          EzExecutionBackend backend) const;
 
     void runInterpreted(const EzCompiledProgram& program,
                         const EzInterpreterSetup& extraSetup = {}) const;
@@ -661,9 +685,9 @@ Behavior:
 
 #### `runVm(...)`
 
-Compiles the token stream to bytecode and runs the VM.
+Compiles the token stream to bytecode and runs it through a VM-backed `EzRuntime`.
 
-This is currently a one-shot execution path, not the main embedding API. The
+This is a convenience one-shot path. For repeated calls and host-controlled lifecycle, create a runtime with `EzExecutionBackend::VM`. The
 `EzRuntimeLimits` overload applies the same limits the interpreter honours:
 the instruction budget and cancel hook are checked on every dispatch, call
 depth counts word calls and quoted-block calls (not block frames), and the

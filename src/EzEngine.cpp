@@ -229,17 +229,35 @@ EzCompiledProgram EzEngine::compile(const EzLoadedModule& root) const {
 }
 
 EzRuntime EzEngine::createRuntime(const EzCompiledProgram& program) const {
-    return EzRuntime(program, m_config.nativeRegistrars, EzRuntimeLimits{}, m_config.hostIo);
+    return EzRuntime(program, m_config.nativeRegistrars, EzRuntimeLimits{}, m_config.hostIo, EzExecutionBackend::Interpreter);
 }
 
 EzRuntime EzEngine::createRuntime(const EzCompiledProgram& program, const EzRuntimeLimits& limits) const {
-    return EzRuntime(program, m_config.nativeRegistrars, limits, m_config.hostIo);
+    return EzRuntime(program, m_config.nativeRegistrars, limits, m_config.hostIo, EzExecutionBackend::Interpreter);
 }
 
 EzRuntime EzEngine::createRuntime(const EzCompiledProgram& program,
                                   const EzRuntimeLimits& limits,
                                   EzHostIo hostIo) const {
-    return EzRuntime(program, m_config.nativeRegistrars, limits, std::move(hostIo));
+    return EzRuntime(program, m_config.nativeRegistrars, limits, std::move(hostIo), EzExecutionBackend::Interpreter);
+}
+
+EzRuntime EzEngine::createRuntime(const EzCompiledProgram& program,
+                                  EzExecutionBackend backend) const {
+    return EzRuntime(program, m_config.nativeRegistrars, EzRuntimeLimits{}, m_config.hostIo, backend);
+}
+
+EzRuntime EzEngine::createRuntime(const EzCompiledProgram& program,
+                                  const EzRuntimeLimits& limits,
+                                  EzExecutionBackend backend) const {
+    return EzRuntime(program, m_config.nativeRegistrars, limits, m_config.hostIo, backend);
+}
+
+EzRuntime EzEngine::createRuntime(const EzCompiledProgram& program,
+                                  const EzRuntimeLimits& limits,
+                                  EzHostIo hostIo,
+                                  EzExecutionBackend backend) const {
+    return EzRuntime(program, m_config.nativeRegistrars, limits, std::move(hostIo), backend);
 }
 
 void EzEngine::runInterpreted(const EzCompiledProgram& program,const EzInterpreterSetup& extraSetup) const {
@@ -272,31 +290,11 @@ void EzEngine::runVm(const EzCompiledProgram& program, const EzRuntimeLimits& li
 void EzEngine::runVm(const EzCompiledProgram& program, const EzRuntimeLimits& limits,
                      EzHostIo hostIo) const {
     try {
-        // The natives belong to the interpreter, so the VM is given one to run
-        // them against. It is built the same way a run would build it, and
-        // never has a script of its own: it exists only to hold the natives and
-        // the stack a native reads and writes.
-        EzRuntime runtime = createRuntime(program, limits, hostIo);
-
-        auto bytecode = compiler::compileToBytecode(program.tokens,
-                                                    runtime.rawInterpreter().nativeWordNames(),
-                                                    program.moduleImports,
-                                                    program.moduleExports);
-
-        VM vm(std::move(bytecode), std::move(hostIo), program.moduleName);
-        vm.setRuntimeLimits(limits);
-        vm.setNativeHost(runtime.rawInterpreter());
-        vm.setNativeLookup([](Interpreter& host, const std::string& name) {
-            host.invokeNativeWordByName(name);
-            return ControlSignal::None;
-        });
-        vm.run();
+        EzRuntime runtime = createRuntime(program, limits, std::move(hostIo), EzExecutionBackend::VM);
+        runtime.initialize();
     } catch (const EzException&) {
         throw;
     } catch (const std::exception& e) {
-        // The VM and the bytecode compiler only ever throw std::runtime_error;
-        // promote them so callers of runVm see the same structured contract as
-        // the interpreter path.
         throw toEzException(e, program.moduleName, EzErrorPhase::Runtime);
     }
 }

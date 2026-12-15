@@ -1416,3 +1416,188 @@ void VM::run() {
         }
     }
 }
+
+bool VM::hasNamedWord(const std::string& name) const {
+    if (m_program.namedWords.contains(name)) {
+        return true;
+    }
+    const auto many = m_program.wordDefinitions.find(name);
+    return many != m_program.wordDefinitions.end() && !many->second.empty();
+}
+
+void VM::resetForCall() {
+    m_stack.clear();
+    m_frames.assign(1, Frame{});
+    // Keep the root module on the top-level frame, same as constructor.
+    if (!m_program.modules.empty()) {
+        const auto root = std::find(m_program.modules.begin(), m_program.modules.end(), m_moduleName);
+        if (root != m_program.modules.end()) {
+            m_frames.front().module = static_cast<int32_t>(root - m_program.modules.begin());
+        }
+    }
+    m_arrayMarks.clear();
+    m_structMarks.clear();
+    m_blockFrameIndex.clear();
+    m_blockOwners.clear();
+    m_exceptionHandlers.clear();
+    m_callDepth = 0;
+    m_inWhileCondition = false;
+    m_instructionCount = 0;
+    m_allocationUsed = 0;
+}
+
+std::vector<StackValue> VM::callWord(const std::string& name, const std::vector<StackValue>& args) {
+    resetForCall();
+    for (const auto& arg : args) {
+        m_stack.push(arg);
+    }
+
+    const BytecodeWord* found = nullptr;
+    // Prefer root module definition like interpreter callWord does (root module context).
+    const int32_t here = static_cast<int32_t>(m_frames.back().module);
+    const auto many = m_program.wordDefinitions.find(name);
+    if (many != m_program.wordDefinitions.end() && !many->second.empty()) {
+        const auto& definitions = many->second;
+        const auto own = std::find_if(definitions.begin(), definitions.end(), [this, here](const int32_t index) {
+            return m_program.words[static_cast<std::size_t>(index)].module == here;
+        });
+        const int32_t chosen = own != definitions.end() ? *own : definitions.front();
+        found = &m_program.words[static_cast<std::size_t>(chosen)];
+    } else {
+        const auto single = m_program.namedWords.find(name);
+        if (single == m_program.namedWords.end()) {
+            throw fail("[ERROR]: Unknown word '" + name + "'");
+        }
+        found = &m_program.words[static_cast<std::size_t>(single->second)];
+    }
+
+    const BytecodeWord& word = *found;
+    if (word.arity > 0 && static_cast<int>(m_stack.size()) < word.arity) {
+        throw fail("[ERROR]: Word '" + word.name + "' expects " +
+                   std::to_string(word.arity) + " argument(s) on the stack, but only " +
+                   std::to_string(m_stack.size()) + " present");
+    }
+
+    if (m_callDepth >= m_limits.maxCallDepth) {
+        throw fail("[ERROR]: Maximum call depth exceeded");
+    }
+
+    // If body is empty, return args/stack as-is.
+    if (word.length == 0) {
+        std::vector<StackValue> result;
+        while (!m_stack.empty()) {
+            result.push_back(m_stack.pop());
+        }
+        std::reverse(result.begin(), result.end());
+        return result;
+    }
+
+    Frame frame;
+    frame.returnIp = m_program.code.size(); // RET from top-level call will return from run()
+    frame.word = word.name;
+    frame.blockBase = m_blockFrameIndex.size();
+    frame.module = word.module;
+    m_frames.push_back(std::move(frame));
+    ++m_callDepth;
+    m_ip = word.entry;
+
+    run();
+
+    std::vector<StackValue> result;
+    result.reserve(m_stack.size());
+    while (!m_stack.empty()) {
+        result.push_back(m_stack.pop());
+    }
+    std::reverse(result.begin(), result.end());
+    return result;
+}
+
+std::vector<StackValue> VM::callWordInModule(const std::string& moduleName, const std::string& name, const std::vector<StackValue>& args) {
+    resetForCall();
+    for (const auto& arg : args) {
+        m_stack.push(arg);
+    }
+
+    int32_t targetModule = -1;
+    for (std::size_t i = 0; i < m_program.modules.size(); ++i) {
+        if (m_program.modules[i] == moduleName) { targetModule = static_cast<int32_t>(i); break; }
+    }
+    if (targetModule < 0) {
+        throw fail("[ERROR]: Unknown module '" + moduleName + "'");
+    }
+
+    const BytecodeWord* found = nullptr;
+    const auto many = m_program.wordDefinitions.find(name);
+    if (many != m_program.wordDefinitions.end()) {
+        for (const int32_t idx : many->second) {
+            const auto& w = m_program.words[static_cast<std::size_t>(idx)];
+            if (w.module == targetModule) { found = &w; break; }
+        }
+    }
+    if (!found) {
+        const auto single = m_program.namedWords.find(name);
+        if (single != m_program.namedWords.end()) {
+            const auto& w = m_program.words[static_cast<std::size_t>(single->second)];
+            if (w.module == targetModule) {
+                found = &w;
+            }
+        }
+    }
+    if (!found) {
+        throw fail("[ERROR]: Unknown word '" + name + "' in module '" + moduleName + "'");
+    }
+    const BytecodeWord& word = *found;
+    if (word.arity > 0 && static_cast<int>(m_stack.size()) < word.arity) {
+        throw fail("[ERROR]: Word '" + word.name + "' expects " +
+                   std::to_string(word.arity) + " argument(s) on the stack, but only " +
+                   std::to_string(m_stack.size()) + " present");
+    }
+    if (m_callDepth >= m_limits.maxCallDepth) {
+        throw fail("[ERROR]: Maximum call depth exceeded");
+    }
+    if (word.length == 0) {
+        std::vector<StackValue> result;
+        while (!m_stack.empty()) { result.push_back(m_stack.pop()); }
+        std::reverse(result.begin(), result.end());
+        return result;
+    }
+
+    Frame frame;
+    frame.returnIp = m_program.code.size();
+    frame.word = word.name;
+    frame.blockBase = m_blockFrameIndex.size();
+    frame.module = word.module;
+    m_frames.back().module = targetModule;
+    m_frames.push_back(std::move(frame));
+    ++m_callDepth;
+    m_ip = word.entry;
+    run();
+
+    std::vector<StackValue> result;
+    result.reserve(m_stack.size());
+    while (!m_stack.empty()) { result.push_back(m_stack.pop()); }
+    std::reverse(result.begin(), result.end());
+    return result;
+}
+
+bool VM::hasNamedWordInModule(const std::string& moduleName, const std::string& name) const {
+    int32_t targetModule = -1;
+    for (std::size_t i = 0; i < m_program.modules.size(); ++i) {
+        if (m_program.modules[i] == moduleName) { targetModule = static_cast<int32_t>(i); break; }
+    }
+    if (targetModule < 0) return false;
+    const auto many = m_program.wordDefinitions.find(name);
+    if (many != m_program.wordDefinitions.end()) {
+        for (const int32_t idx : many->second) {
+            const auto& w = m_program.words[static_cast<std::size_t>(idx)];
+            if (w.module == targetModule) return true;
+        }
+    }
+    const auto single = m_program.namedWords.find(name);
+    if (single != m_program.namedWords.end()) {
+        const auto& w = m_program.words[static_cast<std::size_t>(single->second)];
+        if (w.module == targetModule) return true;
+    }
+    return false;
+}
+
