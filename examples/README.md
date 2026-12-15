@@ -14,6 +14,7 @@ The C++ examples are standalone C++20 programs linking `ezlang_core`; they are b
 | [`game_world.ez`](game_world.ez) | Simulate combat across linked entity records, update health through pointers, and free the world arena. |
 | [`arena_stack.ez`](arena_stack.ez) | Implement a LIFO stack from linked arena nodes, then reuse freed allocations. |
 | [`order_validation.ez`](order_validation.ez) | Validate an inventory request, catch a structured domain error, and continue processing. |
+| [`entity_record.ez`](entity_record.ez) | Use named fields in arena-backed game entities through `std/std_record.ez`. |
 
 Build and run from the repository root:
 

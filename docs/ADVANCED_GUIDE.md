@@ -168,6 +168,32 @@ The word's arity is two because the pointer and damage amount are its inputs.
 Keeping offsets in one place—or documenting the layout next to the record
 allocation—helps avoid accidentally treating one field as another.
 
+### Use named layouts instead of numeric offsets
+
+`std/std_record.ez` adds a thin named-field layer over the same checked pointer
+operations. A layout is a table from field names to **dense, unique offsets**:
+
+```ezlang
+#"std/std_record.ez"
+{ "id" 0 "x" 1 "y" 2 "health" 3 } let entity-layout
+arena-new let world
+world entity-layout record-new let player
+
+player entity-layout "health" 100 record-set drop
+player entity-layout "health" record-get print ; 100
+```
+
+| Word | Stack effect | Purpose |
+| --- | --- | --- |
+| `record-new` | `( arena layout -- ptr )` | Allocates one cell per field in the layout |
+| `record-get` | `( ptr layout field -- value )` | Reads the named field |
+| `record-set` | `( ptr layout field value -- ptr )` | Writes the named field and returns the pointer |
+
+A missing field throws a structured record-field value that a script can catch.
+The helper still uses `ptr-add`, `load`, and `store`, so stale pointers and
+invalid offsets retain the arena's existing safety checks. The complete game
+entity walkthrough is [`entity_record.ez`](../examples/entity_record.ez).
+
 **Try it:** [`memory_record.ez`](../examples/memory_record.ez) ·
 [`game_world.ez`](../examples/game_world.ez)
 

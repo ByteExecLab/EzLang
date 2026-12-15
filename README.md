@@ -339,6 +339,11 @@ Predicate names do not end in `?` because `?` is the tokenizer's own
 zero-check token. Keep the arena reachable while its pointers are used: when
 the last arena handle goes away, its pointers dangle.
 
+For named record fields instead of numeric offsets, include
+`std/std_record.ez` and use `record-new`, `record-get`, and `record-set`. See
+the [advanced guide](docs/ADVANCED_GUIDE.md#use-named-layouts-instead-of-numeric-offsets)
+and [`entity_record.ez`](examples/entity_record.ez).
+
 ### Tables, arrays, and structs
 
 EzLang exposes array-style and struct-style literals over one internal table
@@ -808,7 +813,7 @@ ctest --test-dir build --output-on-failure
 | `ezlang_runtime_tests` | `EzRuntime`: protected calls, root-module context, defining-module state, imports, state hygiene, and every runtime limit on both engines |
 | `ezlang_host_io_tests` | The host boundary: silence without a sink, `EzHostIo` output and input, CLI parsing and exit codes |
 | `ezlang_error_tests` | The error contract: every phase as one `EzError`, through throwing and protected entry points, including VM and host-function failures |
-| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **61/61 agree, 0 known gaps** |
+| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **62/62 agree, 0 known gaps** |
 | `ezlang_embed_*` | The runnable examples, which double as smoke tests |
 
 Language-level tests are `.ez` scripts in `tests/` compared against their `.out`

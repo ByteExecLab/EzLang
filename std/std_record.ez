@@ -1,0 +1,48 @@
+; std_record.ez - named layouts over managed arena records.
+;
+; A layout is a table mapping field names to dense cell offsets starting at 0.
+; Example: { "id" 0 "health" 1 }.
+;
+; record-new  ( arena layout -- ptr )
+; record-get  ( ptr layout field -- value )
+; record-set  ( ptr layout field value -- ptr )
+
+word record-new 2
+    let layout
+    let arena
+    layout table-len
+    arena swap alloc
+end
+
+word record-get 3
+    let field
+    let layout
+    let pointer
+
+    layout field table-has if
+        pointer layout field table-get ptr-add load
+    else
+        {
+            "kind" "record-field"
+            "field" field
+            "message" "unknown record field"
+        } throw
+    endif
+end
+
+word record-set 4
+    let value
+    let field
+    let layout
+    let pointer
+
+    layout field table-has if
+        pointer layout field table-get ptr-add value store
+    else
+        {
+            "kind" "record-field"
+            "field" field
+            "message" "unknown record field"
+        } throw
+    endif
+end

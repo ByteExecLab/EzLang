@@ -1,0 +1,46 @@
+; Named arena layout for a small game entity:
+; id, x, y, health are named fields; scripts don't need numeric offsets.
+#"../std/std_record.ez"
+
+{ "id" 0 "x" 1 "y" 2 "health" 3 } let entity-layout
+arena-new let game
+
+game entity-layout record-new let player
+player entity-layout "id" 1 record-set drop
+player entity-layout "x" 12 record-set drop
+player entity-layout "y" 4 record-set drop
+player entity-layout "health" 100 record-set drop
+
+game entity-layout record-new let slime
+slime entity-layout "id" 2 record-set drop
+slime entity-layout "x" 16 record-set drop
+slime entity-layout "y" 4 record-set drop
+slime entity-layout "health" 40 record-set drop
+
+; Inputs: entity pointer, damage amount.
+word damage-entity 3
+    let layout
+    let amount
+    let entity
+    entity layout "health" record-get amount - let remaining
+    entity layout "health" remaining record-set drop
+end
+
+"Player coordinates:" sys-write-line
+player entity-layout "x" record-get print
+player entity-layout "y" record-get print
+
+slime 18 entity-layout damage-entity
+"Slime health after hit:" sys-write-line
+slime entity-layout "health" record-get print
+
+; Missing fields are structured, catchable record errors.
+try
+    player entity-layout "mana" record-get print
+catch problem
+    problem "message" table-get print
+end
+
+player free
+slime free
+game arena-free

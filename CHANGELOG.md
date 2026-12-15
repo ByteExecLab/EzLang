@@ -19,6 +19,8 @@ The first release of the embeddable EzLang engine.
   `store`, `free` and `arena-free`; stale and out-of-bounds handles are refused.
 - Explicit exceptions: `throw` sends any stack value to the nearest `catch`; runtime
   faults and sandbox/resource failures remain uncatchable.
+- Named arena record helpers in `std/std_record.ez`: `record-new`, `record-get`,
+  and `record-set` map field names to checked pointer offsets.
 
 ### Embedding
 
@@ -35,7 +37,7 @@ The first release of the embeddable EzLang engine.
 ### VM
 
 - The bytecode VM agrees with the interpreter on every script the test suite
-  runs: **61/61 scripts, 0 recorded gaps**.
+  runs: **62/62 scripts, 0 recorded gaps**.
 - Runtime limits are enforced on the VM as well as the interpreter, including
   quoted-block calls and quote allocation.
 - Nested words, module environments, blocks-as-frames, tables, natives, quoted

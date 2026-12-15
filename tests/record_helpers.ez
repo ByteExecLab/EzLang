@@ -1,0 +1,32 @@
+; Named layout keeps field offsets out of application logic.
+#"../std/std_record.ez"
+
+{ "id" 0 "x" 1 "health" 2 } let entity-layout
+arena-new let game
+
+game entity-layout record-new let player
+player entity-layout "id" 7 record-set drop
+player entity-layout "x" 12 record-set drop
+player entity-layout "health" 100 record-set drop
+
+player entity-layout "id" record-get print
+player entity-layout "x" record-get print
+player entity-layout "health" record-get print
+
+; Unknown fields are explicit, catchable domain errors.
+try
+    player entity-layout "stamina" record-get print
+catch problem
+    problem "kind" table-get print
+    problem "field" table-get print
+    problem "message" table-get print
+end
+
+try
+    player entity-layout "mana" 3 record-set drop
+catch problem
+    problem "field" table-get print
+end
+
+player free
+game arena-free

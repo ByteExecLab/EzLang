@@ -54,6 +54,7 @@ the core.
 - [`all.ez`](../examples/all.ez) — the language tour
 - [`try_catch.ez`](../tests/try_catch.ez) — recover from explicit throws
 - [`order_validation.ez`](../examples/order_validation.ez) — catch an inventory validation error
+- [`entity_record.ez`](../examples/entity_record.ez) — use named arena fields
 - [`game_world.ez`](../examples/game_world.ez) — linked entities and pointer-based updates
 - [`arena_stack.ez`](../examples/arena_stack.ez) — a reusable arena-backed stack
 
@@ -78,7 +79,7 @@ the core.
 | Language model | Stack-based, postfix, word-oriented |
 | Reference engine | Interpreter |
 | Second engine | Bytecode VM |
-| Interpreter/VM parity | 61/61 scripts, 443/443 checks, 0 known gaps |
+| Interpreter/VM parity | 62/62 scripts, 443/443 checks, 0 known gaps |
 | Host boundary | `EzEngine` → `EzCompiledProgram` → `EzRuntime` |
 | Core I/O | None; the host installs `EzHostIo` and native words |
 | Runtime limits | Instructions, call depth, stack, tables, strings, arena cells, allocation, cancellation |

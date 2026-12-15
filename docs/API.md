@@ -242,6 +242,24 @@ container cycles cannot keep an arena alive after its owning handle is dropped.
 `maxTableEntries` also caps each arena's backing cell capacity. Both engines run
 the same native implementations and report the same messages.
 
+### Named arena records
+
+[`std/std_record.ez`](../std/std_record.ez) layers named fields over these checked
+pointer operations. A layout is a table mapping field names to dense, unique
+integer offsets beginning at zero; `record-new` allocates `table-len` cells.
+
+| Word | Stack effect | Meaning |
+| --- | --- | --- |
+| `record-new` | `( arena layout -- ptr )` | Allocates one record from a named layout |
+| `record-get` | `( ptr layout field -- value )` | Loads a named field |
+| `record-set` | `( ptr layout field value -- ptr )` | Stores a named field |
+
+A missing name produces an explicit structured `throw` with `kind`, `field`, and
+`message` entries. Invalid offsets and stale pointers still fail through the
+underlying `ptr-add`, `load`, and `store` checks. See the
+[advanced guide](ADVANCED_GUIDE.md#use-named-layouts-instead-of-numeric-offsets) and
+[`entity_record.ez`](../examples/entity_record.ez).
+
 ### `EzUserData`
 
 Declared in [Common.h](../src/Common.h).
@@ -1323,7 +1341,7 @@ Call frames:
 `EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm`
 compiles the same tokens to bytecode and runs them as a **one-shot** execution
 path; reusable runtimes are the interpreter path. Both engines agree on every
-script in the test suite — **61/61 scripts, 443/443 checks, 0 known gaps** — and
+script in the test suite — **62/62 scripts, 443/443 checks, 0 known gaps** — and
 `ezlang_parity_tests` fails when they diverge.
 
 The VM runs literals, arithmetic (including int-only `%`), `print`, the variable
