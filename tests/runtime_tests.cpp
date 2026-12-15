@@ -58,6 +58,14 @@ namespace {
         return table;
     }
 
+    EzBlockPtr requireBlock(const StackValue& value, const std::string& context) {
+        require(std::holds_alternative<EzBlockPtr>(value), context + ": expected block");
+
+        const auto block = std::get<EzBlockPtr>(value);
+        require(static_cast<bool>(block), context + ": block was null");
+        return block;
+    }
+
     void requireError(const EzCallResult& result,
                       const std::string& messageFragment,
                       const std::string& context) {
@@ -907,6 +915,93 @@ end
                 "call depth must be restored after a failed call");
     }
 
+    void blockCallConsumesDepthAndRestoresItAfterFailure() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word recur 0
+    quote recur call end call
+end
+word square 1
+    quote dup * end call
+end
+)", "block_depth.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, EzRuntimeLimits{
+            .instructionBudget = 20000,
+            .maxCallDepth = 4,
+            .cancelRequested = {},
+            .maxStackDepth = 64,
+            .maxTableEntries = 64,
+            .maxStringBytes = 1024,
+            .maxAllocationBudget = 100
+        });
+        requireOk(runtime.pcallInitialize(), "block depth initialize");
+
+        requireError(runtime.pcallWord("recur"), "Maximum call depth exceeded",
+                     "recursive block call");
+        const auto after = runtime.pcallWord("square", {StackValue{7}});
+        requireOk(after, "call after a failed block call");
+        require(after.values.size() == 1, "square should leave one value");
+        require(requireInt(after.values.at(0), "square(7)") == 49,
+                "call depth must be restored after a failed block call");
+    }
+
+    void quoteConsumesItsOwnAllocationUnit() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word makeBlock 0
+    quote 1 end
+end
+)", "block_allocation.ez");
+
+        EzRuntime tight = engine.createRuntime(program, EzRuntimeLimits{
+            .instructionBudget = 1000,
+            .maxCallDepth = 32,
+            .cancelRequested = {},
+            .maxStackDepth = 64,
+            .maxTableEntries = 64,
+            .maxStringBytes = 1024,
+            .maxAllocationBudget = 0
+        });
+        requireOk(tight.pcallInitialize(), "block allocation initialize");
+        requireError(tight.pcallWord("makeBlock"), "quote: allocation budget exceeded",
+                     "quote under a zero allocation budget");
+
+        tight.setRuntimeLimits(EzRuntimeLimits{
+            .instructionBudget = 1000,
+            .maxCallDepth = 32,
+            .cancelRequested = {},
+            .maxStackDepth = 64,
+            .maxTableEntries = 64,
+            .maxStringBytes = 1024,
+            .maxAllocationBudget = 1
+        });
+        const auto made = tight.pcallWord("makeBlock");
+        requireOk(made, "quote under a one-unit allocation budget");
+        require(made.values.size() == 1, "a block should be one value");
+        requireBlock(made.values.at(0), "block returned to the host");
+    }
+
+    void returnEndsOnlyTheBlock() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word early 0
+    quote 1 return 2 end call 3
+end
+)", "block_return.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "block return initialize");
+
+        const auto result = runtime.pcallWord("early");
+        requireOk(result, "return from inside a block");
+        require(result.values.size() == 2, "return should leave only the block's result and the caller's");
+        require(requireInt(result.values.at(0), "block result") == 1,
+                "return should leave the value pushed before it");
+        require(requireInt(result.values.at(1), "caller result") == 3,
+                "return must not end the word that called the block");
+    }
+
     // ---------------------------------------------------------------------
     // Runtime limits.
     // ---------------------------------------------------------------------
@@ -1325,6 +1420,13 @@ blowStack
         // The same program fits exactly in a budget of two, so the failure
         // above is the accounting and not the script.
         engine.runVm(mixed, EzRuntimeLimits{.maxAllocationBudget = 2});
+
+        // A quote is charged once when it is evaluated, not once per instruction
+        // in its body and not at compile time.
+        const auto quote = engine.compile("quote 1 2 + end", "vm_limits_allocation_quote.ez");
+        requireVmLimitFailure(engine, quote, EzRuntimeLimits{.maxAllocationBudget = 0},
+                              "quote: allocation budget exceeded", "VM quote literal");
+        engine.runVm(quote, EzRuntimeLimits{.maxAllocationBudget = 1});
     }
 
     void vmHonoursCancellation() {
@@ -2091,6 +2193,9 @@ int main() {
         {"pcallInitializeReportsStartupFailure", pcallInitializeReportsStartupFailure},
         {"failedCallLeavesRuntimeUsable", failedCallLeavesRuntimeUsable},
         {"callDepthIsRestoredAfterFailure", callDepthIsRestoredAfterFailure},
+        {"blockCallConsumesDepthAndRestoresItAfterFailure", blockCallConsumesDepthAndRestoresItAfterFailure},
+        {"quoteConsumesItsOwnAllocationUnit", quoteConsumesItsOwnAllocationUnit},
+        {"returnEndsOnlyTheBlock", returnEndsOnlyTheBlock},
         {"instructionBudgetStopsLoops", instructionBudgetStopsLoops},
         {"instructionBudgetAlsoCoversInitialize", instructionBudgetAlsoCoversInitialize},
         {"callDepthLimitIsEnforced", callDepthLimitIsEnforced},

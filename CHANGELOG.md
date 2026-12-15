@@ -13,6 +13,8 @@ The first release of the embeddable EzLang engine.
 - A `word` defined inside a call is lexical to that call: it shadows a module
   word while the call runs and is gone when the call returns.
 - `true` and `false` are the integers `1` and `0`, including in arithmetic.
+- First-class quoted blocks: `quote ... end` creates a block value and `call`
+  executes it; `array-map` maps an array with a block callback.
 
 ### Embedding
 
@@ -22,16 +24,18 @@ The first release of the embeddable EzLang engine.
   host boundary, with protected `pcallRun`/`pcallWord` entry points.
 - Runtime limits for untrusted scripts: instruction budget, call depth, stack
   depth, table entries, string bytes, allocation budget and a cancellation hook,
-  enforced by both engines.
+  enforced by both engines. Quoted-block calls take a call-depth slot and quote
+  evaluation spends an allocation unit.
 - Host-controlled imports, native registration, stdio and userdata.
 
 ### VM
 
 - The bytecode VM agrees with the interpreter on every script the test suite
-  runs: **52/52 scripts, 0 recorded gaps**.
-- Runtime limits are enforced on the VM as well as the interpreter.
-- Nested words, module environments, blocks-as-frames, tables, natives and
-  control flow all match the interpreter.
+  runs: **59/59 scripts, 0 recorded gaps**.
+- Runtime limits are enforced on the VM as well as the interpreter, including
+  quoted-block calls and quote allocation.
+- Nested words, module environments, blocks-as-frames, tables, natives, quoted
+  blocks, `call`, `array-map` and control flow all match the interpreter.
 
 ### Tooling
 

@@ -589,6 +589,12 @@ namespace {
             {"continue outside a loop",
              "continue\n",
              "used outside of the loop"},
+            {"break inside an uncalled quote",
+             "quote break end\n",
+             "used outside of the loop"},
+            {"continue inside an uncalled quote",
+             "quote continue end\n",
+             "used outside of the loop"},
         };
 
         for (const auto& testCase : cases) {
@@ -889,6 +895,131 @@ namespace {
     }
 
     /**
+     * Both engines push a block as a value and run it on the same stack.
+     *
+     * A quote is code, but it is still a value: printing one must not run it,
+     * and calling one uses the stack the caller left behind. These cases also
+     * pin the boundaries that are easy to get wrong in a compiler: a quote's
+     * own locals, `return` ending only the quote, and a loop written inside a
+     * quote being a real loop rather than a stray break/continue.
+     */
+    void bothEnginesCallTheSameBlocks() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"a block prints as a value without running",
+             "quote 1 print end print\n",
+             "<block>\n"},
+            {"a block uses the caller's stack",
+             "5 quote 2 * end call print\n",
+             "10\n"},
+            {"a stored block can be called twice",
+             "quote dup * end let square\n"
+             "4 square call print\n"
+             "9 square call print\n",
+             "16\n81\n"},
+            {"a block has its own locals",
+             "7 let outer\n"
+             "quote 3 let inner inner print end call\n"
+             "outer print\n",
+             "3\n7\n"},
+            {"a word defined in a block lives for that call",
+             "quote word helper 0 11 end helper end call print\n",
+             "11\n"},
+            {"return leaves only the block",
+             "quote 1 print return 2 print end call 3 print\n",
+             "1\n3\n"},
+            {"a loop inside a block can break",
+             "quote 5 while dup 0 > do\n"
+             "    dup 3 = if\n"
+             "        break\n"
+             "    endif\n"
+             "    1 -\n"
+             "end\n"
+             "drop end call 9 print\n",
+             "9\n"},
+            {"array-map calls its callback",
+             "#\"../std/std_array.ez\"\n"
+             "[ 1 2 3 ] quote 2 * end array-map\n"
+             "dup 0 array-get print\n"
+             "dup 1 array-get print\n"
+             "dup 2 array-get print\n"
+             "array-len print\n",
+             "2\n4\n6\n3\n"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(interpreted.ok, testCase.name + ": the interpreter should run this: " +
+                                      interpreted.phase + " " + interpreted.message);
+            check(vm.ok, testCase.name + ": the VM should run this: " +
+                             vm.phase + " " + vm.message);
+            check(interpreted.output == testCase.expected,
+                  testCase.name + ": the interpreter's output should be '" + testCase.expected +
+                      "', was '" + interpreted.output + "'");
+            check(vm.output == testCase.expected,
+                  testCase.name + ": the VM's output should be '" + testCase.expected +
+                      "', was '" + vm.output + "'");
+        }
+    }
+
+    /**
+     * A bad `call` is refused in exactly the same words by both engines.
+     *
+     * The interpreter pops the value then reports the failure; the VM does the
+     * same from its own instruction. Neither may print a partial result or
+     * report a generic token error instead of the reason the call failed.
+     */
+    void bothEnginesRefuseTheSameBlockCalls() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"call with nothing on the stack",
+             "call\n",
+             "[ERROR]: call: stack underflow"},
+            {"call a number",
+             "5 call\n",
+             "[ERROR]: call: expected block"},
+            {"call nil",
+             "nil call\n",
+             "[ERROR]: call: expected block"},
+            {"a word defined in a block does not outlive it",
+             "quote word helper 0 11 end end call\nhelper\n",
+             "[ERROR]: Unknown word 'helper'"},
+            {"break inside an uncalled quote",
+             "quote break end\n",
+             "[ERROR]: 'break' used outside of the loop"},
+            {"continue inside an uncalled quote",
+             "quote continue end\n",
+             "[ERROR]: 'continue' used outside of the loop"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(!interpreted.ok, testCase.name + ": the interpreter should refuse this");
+            check(!vm.ok, testCase.name + ": the VM should refuse this too");
+            check(interpreted.message == testCase.expected,
+                  testCase.name + ": the interpreter's message should be '" + testCase.expected +
+                      "', was '" + interpreted.message + "'");
+            check(vm.message == testCase.expected,
+                  testCase.name + ": the VM's message should be '" + testCase.expected +
+                      "', was '" + vm.message + "'");
+        }
+    }
+
+    /**
      * A gap is recorded for the right reason.
      *
      * A script listed as a compile gap must fail on the VM at compile time: if
@@ -935,6 +1066,8 @@ int main() {
     bothEnginesCallTheSameNatives();
     bothEnginesBuildTheSameTables();
     bothEnginesScopeBlocksTheSameWay();
+    bothEnginesCallTheSameBlocks();
+    bothEnginesRefuseTheSameBlockCalls();
     everyRecordedGapStillFailsTheWayItIsRecorded();
 
     std::cout << (failures == 0 ? "  ok   " : "  FAIL ") << (checks - failures) << "/" << checks

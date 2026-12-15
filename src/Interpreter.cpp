@@ -12,6 +12,7 @@
 #include "EzError.h"
 #include "Utils.h"
 #include "WhileSyntax.h"
+#include "EzBlock.h"
 
 namespace {
     EzEnvironmentPtr findEnvironmentWithBinding(const EzEnvironmentPtr& env, const std::string& name) {
@@ -248,6 +249,8 @@ Interpreter::Interpreter(std::vector<Token> tokens,
         {TokenType::CONTINUE, [this]() { executeContinue(); }},
         {TokenType::BREAK, [this]() { executeBreak(); }},
         {TokenType::RETURN, [this]() { executeReturn(); }},
+        {TokenType::QUOTE, [this]() { executeQuote(); }},
+        {TokenType::CALL, [this]() { executeCall(); }},
 
         // Utils
         {TokenType::PRINT, [this]() { executePrint(); }},
@@ -658,6 +661,9 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
             case TokenType::WORD:
                 stack.push_back({.kind = BlockKind::Word, .startToken = tok, .sawElse = false});
                 break;
+            case TokenType::QUOTE:
+                stack.push_back({.kind = BlockKind::Quote, .startToken = tok, .sawElse = false});
+                break;
 
             // ----- ELSE -----
             case TokenType::ELSE: {
@@ -701,10 +707,35 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
                     errorAt("[ERROR]: 'end' without matching block", tok);
                 }
 
-                if (const BlockKind kind = stack.back().kind; kind == BlockKind::While || kind == BlockKind::Word || kind == BlockKind::For) {
+                if (const BlockKind kind = stack.back().kind; kind == BlockKind::While || kind == BlockKind::Word || kind == BlockKind::For || kind == BlockKind::Quote) {
                     stack.pop_back();
                 } else {
                     errorAt("[ERROR]: 'end' used to close non-loop / non-word block", tok);
+                }
+                break;
+            }
+
+            // A break/continue reaches the nearest loop, but never crosses a
+            // word or quote boundary. Validating here refuses a stray one in a
+            // quote even when that quote is never called, which is what the
+            // bytecode compiler already does at compile time.
+            case TokenType::BREAK:
+            case TokenType::CONTINUE: {
+                bool inLoop = false;
+                for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+                    if (it->kind == BlockKind::While || it->kind == BlockKind::For) {
+                        inLoop = true;
+                        break;
+                    }
+                    if (it->kind == BlockKind::Word || it->kind == BlockKind::Quote) {
+                        break;
+                    }
+                }
+
+                if (!inLoop) {
+                    errorAt(std::string("[ERROR]: '") +
+                            (tok.type == TokenType::BREAK ? "break" : "continue") +
+                            "' used outside of the loop", tok);
                 }
                 break;
             }
@@ -723,6 +754,7 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
             case BlockKind::While: kindStr = "while"; break;
             case BlockKind::Word:  kindStr = "word";  break;
             case BlockKind::For:   kindStr = "for";   break;
+            case BlockKind::Quote: kindStr = "quote"; break;
         }
 
         const Token& start = unclosed.startToken;
@@ -1251,9 +1283,127 @@ void Interpreter::executeFor() {
     }
 }
 
-// TODO: Might need to be removed
-void Interpreter::executeDefineVariable() {
-    //
+ControlSignal Interpreter::executeQuote() {
+    const size_t quotePos = m_pos;
+    const Token quoteToken = consume(TokenType::QUOTE, "[ERROR]: Expected 'quote'");
+
+    // Collect the quote body. collectBlockUntilEnd() expects m_pos to be at the
+    // first token inside the block and consumes the matching END.
+    std::vector<Token> body = collectBlockUntilEnd();
+
+    // Quote creation is one allocation unit. Report a budget failure against
+    // the `quote` token, not the token after its `end`.
+    m_errorPos = quotePos;
+    chargeAllocation(1, "quote");
+    m_errorPos = static_cast<size_t>(-1);
+
+    auto block = std::make_shared<EzBlock>();
+    block->body = std::move(body);
+    block->moduleName = currentModuleName();
+    block->line = quoteToken.line;
+    block->column = quoteToken.column;
+    block->codeIndex = -1; // interpreter-created; VM-compiled blocks fill this in
+
+    m_stack.push(StackValue{std::move(block)});
+    return ControlSignal::None;
+}
+
+ControlSignal Interpreter::executeCall() {
+    const size_t callPos = m_pos;
+    const Token callToken = consume(TokenType::CALL, "[ERROR]: Expected 'call'");
+
+    // Every refusal below points at the `call` that caused it, the same
+    // instruction the VM's CALL_BLOCK reports against. Remember where the
+    // caller was reporting from so a successful call leaves no trace behind.
+    const size_t previousErrorPos = m_errorPos;
+    m_errorPos = callPos;
+
+    if (m_stack.empty()) {
+        throw std::runtime_error("[ERROR]: call: stack underflow");
+    }
+
+    const StackValue callee = m_stack.pop();
+    if (!std::holds_alternative<EzBlockPtr>(callee)) {
+        throw std::runtime_error("[ERROR]: call: expected block");
+    }
+
+    const auto block = std::get<EzBlockPtr>(callee);
+    if (!block) {
+        throw std::runtime_error("[ERROR]: call: expected block");
+    }
+
+    const std::string moduleName = block->moduleName.empty() ? currentModuleName() : block->moduleName;
+    const auto module = moduleRuntime(moduleName);
+    if (!module) {
+        throw std::runtime_error("[ERROR]: call: block has no module environment");
+    }
+
+    if (m_callDepth >= m_maxCallDepth) {
+        throw std::runtime_error("[ERROR]: Maximum call depth exceeded");
+    }
+
+    const EzError frameSite {
+        .module = callToken.module.empty() ? currentModuleName() : callToken.module,
+        .line = callToken.line,
+        .column = callToken.column,
+    };
+
+    const auto previousReportLocation = m_reportLocation;
+    m_reportLocation = frameSite;
+
+    struct RestoreReportLocation {
+        Interpreter& interpreter;
+        std::optional<EzError> previous;
+        ~RestoreReportLocation() { interpreter.m_reportLocation = previous; }
+    } restoreReportLocation{*this, previousReportLocation};
+
+    m_errorPos = static_cast<size_t>(-1);
+
+    // Run in the quote's defining module: globals/words resolve there.
+    ModuleScope scope(*this, moduleName);
+
+    // Isolated call frame: no caller locals, own local-word table.
+    pushFrame("<block>", frameSite.module, frameSite.line, frameSite.column);
+    ++m_callDepth;
+
+    module->localWords.emplace_back();
+    struct LeaveLocalWords {
+        std::shared_ptr<EzModuleRuntime> module;
+        ~LeaveLocalWords() {
+            if (module && !module->localWords.empty()) {
+                module->localWords.pop_back();
+            }
+        }
+    } leaveLocalWords{module};
+
+    try {
+        const ControlSignal sig = executeBlock(block->body);
+
+        --m_callDepth;
+        popFrame();
+        m_errorPos = previousErrorPos;
+
+        // `return` ends only the quote.
+        if (sig == ControlSignal::Return) {
+            return ControlSignal::None;
+        }
+
+        // Stray break/continue should be rejected at declaration/compile time,
+        // but refuse defensively if they escape.
+        if (sig == ControlSignal::Break) {
+            throw std::runtime_error("[ERROR]: 'break' used outside of the loop");
+        }
+        if (sig == ControlSignal::Continue) {
+            throw std::runtime_error("[ERROR]: 'continue' used outside of the loop");
+        }
+
+        return ControlSignal::None;
+    } catch (...) {
+        --m_callDepth;
+        popFrame();
+        m_errorPos = previousErrorPos;
+        throw;
+    }
 }
 
 void Interpreter::defineVariable(const bool isConst) {
@@ -2100,6 +2250,11 @@ bool Interpreter::isTruly(const StackValue &value) {
         return true;
     }
 
+    // A callable block is a value, and like a table it is always truthy.
+    if (std::holds_alternative<EzBlockPtr>(value)) {
+        return true;
+    }
+
     return false;
 }
 
@@ -2433,6 +2588,7 @@ std::vector<Token> Interpreter::collectBlockUntilEnd() {
             case TokenType::WHILE:
             case TokenType::FOR:
             case TokenType::WORD:
+            case TokenType::QUOTE:
             case TokenType::IF: {
                 ++depth;
                 block.push_back(consume());

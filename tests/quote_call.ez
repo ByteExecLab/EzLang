@@ -1,0 +1,12 @@
+; Blocks are values: `quote ... end` makes one, `call` runs it.
+#"../std/std_array.ez"
+
+quote dup * end let square
+4 square call print
+9 square call print
+
+[ 1 2 3 ] quote 2 * end array-map
+dup 0 array-get print
+dup 1 array-get print
+dup 2 array-get print
+array-len print

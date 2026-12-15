@@ -164,6 +164,7 @@ print                   ; 2
 | `string` | `"hello"` | Supports `\a`, `\n`, `\t`, `\r`, `\b`, `\f`, `\v`, `\0`, `\\`, `\"` |
 | `nil` | `nil`, `none` | |
 | tables | `[ ... ]`, `{ ... }` | Arrays and structs share one runtime type |
+| block | `quote ... end` | First-class code block (`EzBlockPtr` in C++); run it with `call` |
 | userdata | host only | Opaque C++ values passed by the host |
 
 Host code may also pass a real `bool` value through the C++ API.
@@ -172,10 +173,12 @@ Host code may also pass a real `bool` value through the C++ API.
 raw text. Comments in the examples show the value produced rather than the exact
 byte stream.
 
-**Tables are reference values.** `dup`, `let`, `set`, `@name`, and passing a
-table to a word all copy the *reference*, not the table. Every copy points at
-the same data, so a write through one is visible through the others. Use
-`table-copy` when you want independent entries.
+**Tables and blocks are reference values.** `dup`, `let`, `set`, `@name`, and
+passing a value to a word copy the *reference*, not the table or block. Every
+copy of a table points at the same data, so a write through one is visible
+through the others; use `table-copy` when you want independent entries. A block
+is a shared handle to its compiled body and defining module, not a closure over
+the caller's locals.
 
 ```ezlang
 [ 1 2 ]
@@ -234,7 +237,9 @@ end
 | Condition-first loop | `@i 3 < while @i print @i 1 + ! i do end` |
 | Counted loop | `0 10 for i i print end` |
 | `break` / `continue` | Exit a loop or jump to its next iteration |
-| `return` | Leave the current word early |
+| `return` | Leave the current word or quoted block early |
+| `quote` / `end` | `quote 2 * end` pushes a block value |
+| `call` | `3 quote 2 * end call print` runs a block (prints `6`) |
 
 Both loop spellings are valid and print the same sequence:
 
@@ -261,6 +266,15 @@ iteration, so changing it does not change the counter:
 0 10 for i
     i print
 end
+```
+
+`quote ... end` creates a block value; `call` pops it and runs its body on the
+same stack. A block has its own locals and word scope but no closure over the
+caller's locals, and `return` ends only the block:
+
+```ezlang
+quote 2 * end let twice
+3 twice call print      ; 6
 ```
 
 ### Tables, arrays, and structs
@@ -302,6 +316,7 @@ Notes:
 | `array-get` | `( table index -- value )` | Errors when out of range |
 | `array-set` | `( table index value -- table )` | `table` first, then `index`, then `value`; index must already exist |
 | `array-push` | `( table value -- table )` | `table` first, then `value`; appends at the next integer key |
+| `array-map` | `( table block -- table )` | Calls `block` for each element, in index order, and returns a new table; from `std/std_array.ez` |
 | `array-pop` | `( table -- value )` | Removes and returns the last element |
 | `array-del` | `( table index -- table )` | Idempotent |
 | `table-len` | `( table -- int )` | Counts all entries |
@@ -332,6 +347,14 @@ dup "year" table-get print     ; 2026
 dup "version" 1 table-set
 dup "version" table-get print  ; 1
 drop
+
+; callback mapping: the quote receives each element and leaves its replacement
+#"std/std_array.ez"
+[ 1 2 3 ] quote 2 * end array-map
+dup 0 array-get print           ; 2
+dup 1 array-get print           ; 4
+dup 2 array-get print           ; 6
+array-len print                 ; 3
 
 ; merge and copy
 { "a" 1 }
@@ -580,6 +603,7 @@ runtime.callWord("greet", { StackValue{"world"}});
 | `EzRuntime` | Owns one interpreter instance and keeps runtime state alive |
 | `EzHostIo` | Host output/input sink; empty by default, so the engine writes nothing |
 | `EzEnvironment` | Table-backed host and per-module environments, isolated per runtime by default |
+| `EzBlock` / `EzBlockPtr` | A quoted block: compiled body plus the module that defined it |
 | `EzRuntimeLimits` | Instruction, call-depth, stack, table, string, allocation, and cancellation limits |
 | `EzCallResult` | Protected-call result with `ok`, `values`, and an optional error |
 
@@ -601,11 +625,11 @@ runtime.callWord("greet", { StackValue{"world"}});
 | Limit | Stops |
 | --- | --- |
 | `instructionBudget` | Runaway execution |
-| `maxCallDepth` | Runaway recursion |
+| `maxCallDepth` | Runaway recursion, including `call` on quoted blocks |
 | `maxStackDepth` | Value-stack growth |
 | `maxTableEntries` | Any single array or table |
 | `maxStringBytes` | Any single string |
-| `maxAllocationBudget` | Aggregate runtime-created table entries and concatenated string bytes per call cycle |
+| `maxAllocationBudget` | Aggregate runtime-created table entries, concatenated string bytes, and quoted blocks per call cycle |
 | `cancelRequested` | Cooperative host cancellation |
 
 The same limits apply on the one-shot VM path: `EzEngine::runVm(...)` accepts
@@ -613,7 +637,9 @@ The same limits apply on the one-shot VM path: `EzEngine::runVm(...)` accepts
 interpreter that runs its native words with the same limits. Exceeding a limit
 produces a normal runtime error through `pcallInitialize(...)`,
 `pcallWord(...)`, or `runVm(...)`, so runaway scripts reach a deterministic
-failure instead of growing without bound.
+failure instead of growing without bound. A `quote` charges one allocation unit
+when it is evaluated, and each `call` takes one `maxCallDepth` slot in both
+engines; a block's body instructions are charged normally.
 
 ### Global and module environments
 
@@ -717,7 +743,7 @@ ctest --test-dir build --output-on-failure
 | `ezlang_runtime_tests` | `EzRuntime`: protected calls, root-module context, defining-module state, imports, state hygiene, and every runtime limit on both engines |
 | `ezlang_host_io_tests` | The host boundary: silence without a sink, `EzHostIo` output and input, CLI parsing and exit codes |
 | `ezlang_error_tests` | The error contract: every phase as one `EzError`, through throwing and protected entry points, including VM and host-function failures |
-| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **52/52 agree, 0 known gaps** |
+| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **59/59 agree, 0 known gaps** |
 | `ezlang_embed_*` | The runnable examples, which double as smoke tests |
 
 Language-level tests are `.ez` scripts in `tests/` compared against their `.out`

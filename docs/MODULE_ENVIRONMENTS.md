@@ -97,7 +97,14 @@ Implemented on both engines with one-line `export { ... }` and
 `moduleEnvironment(...)`, `moduleNames()`, `rootModuleName()`, and
 module-qualified word calls.
 
-The parity suite reports **52/52 scripts agree, 163/163 checks, 0 known gaps**,
-including module environments, include-once, nested words, and block frames.
+The parity suite reports **59/59 scripts agree, 327/327 checks, 0 known gaps**,
+including module environments, include-once, nested words, block frames, and
+quoted blocks.
+
+A `quote ... end` block remembers the module that defined it. Calling it from
+another module resolves its words and globals in the defining module, while its
+locals remain private to that call; this is not a closure over the caller's
+frame.
+
 The VM remains a one-shot execution path; the interpreter remains the reference
 implementation.

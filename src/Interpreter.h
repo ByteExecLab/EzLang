@@ -70,7 +70,7 @@ enum class ControlSignal {
     Return, ///< Return from the current user-defined word.
 };
 
-enum class BlockKind { If, While, Word, For };
+enum class BlockKind { If, While, Word, For, Quote };
 struct BlockFrame {
     BlockKind kind;
     Token startToken;
@@ -1242,6 +1242,9 @@ private:
 
     void checkRuntime();
 
+    ControlSignal executeQuote();
+    ControlSignal executeCall();
+
     /**
      * Renders a value to the host I/O sink.
      *
@@ -1252,20 +1255,6 @@ private:
      * @param value A const reference to the std::variant whose value is to be printed.
      */
     void printVariant(const StackValue& value);
-
-    /**
-     * Defines a new global variable with an initial value in the interpreter.
-     *
-     * This method creates a new binding in the runtime's global environment.
-     * The variable's initial value is taken from the top of the stack. If the
-     * variable already exists in the current global environment, an exception
-     * is thrown. The new variable's name is obtained from the token stream, and
-     * the interpreter ensures the token sequence is valid for a variable definition.
-     *
-     * @throws std::runtime_error If a variable with the same name is already
-     * defined, or if the token sequence is invalid for defining a variable.
-     */
-    void executeDefineVariable();
 
     void defineVariable(bool isConst);
 

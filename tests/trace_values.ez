@@ -1,3 +1,7 @@
 ; `trace` renders every value kind producible from scripts.
 1 "two" 3.5 [ ] 0 table-get [ 9 ] { "k" 1 } trace
-drop drop drop drop drop drop drop
+drop drop drop drop drop drop
+
+; A block is an opaque value: it prints as <block> and traces as type block.
+quote 1 end trace
+drop

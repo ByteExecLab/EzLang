@@ -38,7 +38,8 @@ set(EZLANG_CORE_SOURCES
         src/EzEngine.cpp
         src/EzEngine.h
         src/EzRuntime.cpp
-        src/EzRuntime.h)
+        src/EzRuntime.h
+        src/EzBlock.h)
 
 # The reusable engine. It never touches std::cout/std::cin, never reads the
 # filesystem, and never parses argv: a host supplies source text, an import

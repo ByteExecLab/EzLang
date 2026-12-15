@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Common.h"
+#include "EzBlock.h"
 #include "Loader.h"
 #include "Tokenizer.h"
 
@@ -49,6 +50,11 @@ enum class OpCode {
     // reaches it, so a word body runs only when it is called.
     CALL,
     RET,
+
+    // First-class blocks (quotes): PUSH_BLOCK pushes a block value; CALL_BLOCK
+    // calls the block value on top of the stack.
+    PUSH_BLOCK,
+    CALL_BLOCK,
 
     // Jump over a word body when the program reaches its definition.
     JUMP_FORWARD,
@@ -212,12 +218,21 @@ struct BytecodeWord {
     int32_t module = 0;
 };
 
+struct BytecodeBlock {
+    EzBlockPtr value;
+    std::size_t entry = 0;
+    std::size_t length = 0;
+};
+
 struct BytecodeProgram {
     std::vector<Instruction> code;
     std::vector<StackValue>  constants;  // for strings/floats later
 
     /** Every word the program defines, in definition order. CALL indexes this. */
     std::vector<BytecodeWord> words;
+
+    /** Compiled quote/block bodies, indexed by PUSH_BLOCK. */
+    std::vector<BytecodeBlock> blocks;
 
     /**
      * Every module the program was built from, in the order they were linked.
@@ -321,6 +336,8 @@ inline const char* toString(OpCode op) {
         case OpCode::FOR_SETUP:    return "FOR_SETUP";
         case OpCode::CALL:          return "CALL";
         case OpCode::RET:           return "RET";
+        case OpCode::PUSH_BLOCK:    return "PUSH_BLOCK";
+        case OpCode::CALL_BLOCK:    return "CALL_BLOCK";
         case OpCode::JUMP_FORWARD:  return "JUMP_FORWARD";
         case OpCode::WORD_DEF:      return "WORD_DEF";
         case OpCode::LOCAL_LET:     return "LOCAL_LET";

@@ -32,9 +32,15 @@ for ez in "$TEST_DIR"/*.ez; do
         sed 's/^/    /' "$actual"
         FAILED=1
     else
-        if ! diff -u "$expected" "$actual" >/dev/null 2>&1; then
+        # Some expected files were committed with CRLF while others were not;
+        # normalise both sides so a line-ending difference is not reported as an
+        # output mismatch. `|| true` keeps `set -euo pipefail` from stopping the
+        # whole run on the (expected) failure diff.
+        # Expected files also disagree on whether they end with a newline, so
+        # add one to both sides before comparing.
+        if ! diff -u <(printf '%s\n' "$(tr -d '\r' <"$expected")") <(printf '%s\n' "$(tr -d '\r' <"$actual")") >/dev/null 2>&1; then
             echo "  [FAIL] Output mismatch:"
-            diff -u "$expected" "$actual" | sed 's/^/    /'
+            diff -u <(printf '%s\n' "$(tr -d '\r' <"$expected")") <(printf '%s\n' "$(tr -d '\r' <"$actual")") | sed 's/^/    /' || true
             FAILED=1
         else
             echo "  [OK]"

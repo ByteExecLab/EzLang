@@ -4,6 +4,7 @@
 #include "EzError.h"
 #include "vm.h"
 #include "Interpreter.h"
+#include "EzBlock.h"
 
 #include <algorithm>
 #include <variant>
@@ -213,6 +214,11 @@ const StackValue* VM::findLocal(const std::string& name) const {
         if (const auto it = frame->locals.find(name); it != frame->locals.end()) {
             return &it->second;
         }
+        // A call frame is a visibility boundary: locals from the caller are not
+        // visible inside a nested call/block execution context.
+        if (!frame->isBlock) {
+            break;
+        }
     }
     return nullptr;
 }
@@ -221,6 +227,10 @@ StackValue* VM::findWritableLocal(const std::string& name) {
     for (auto frame = m_frames.rbegin(); frame != m_frames.rend(); ++frame) {
         if (const auto it = frame->locals.find(name); it != frame->locals.end()) {
             return &it->second;
+        }
+        // Do not write into caller locals across a call boundary.
+        if (!frame->isBlock) {
+            break;
         }
     }
     return nullptr;
@@ -982,7 +992,7 @@ void VM::run() {
                 const std::string& name = nameAt(ins, "LOCAL_GET");
                 const StackValue* local = findLocal(name);
                 if (local == nullptr) {
-                    throw fail("[VM]: Unknown local '" + name + "'");
+                    throw fail("[ERROR]: Unknown word '" + name + "'");
                 }
 
                 m_stack.push(*local);
@@ -1131,6 +1141,60 @@ void VM::run() {
                     }
                 }
                 advanceIP();
+                break;
+            }
+            case OpCode::PUSH_BLOCK: {
+                const auto index = static_cast<std::size_t>(ins.argInt);
+                if (index >= m_program.blocks.size() || !m_program.blocks[index].value) {
+                    throw fail("[VM]: Invalid block index for PUSH_BLOCK");
+                }
+                chargeAllocation(1, "quote");
+                m_stack.push(m_program.blocks[index].value);
+                advanceIP();
+                break;
+            }
+            case OpCode::CALL_BLOCK: {
+                if (m_stack.empty()) {
+                    throw fail("[ERROR]: call: stack underflow");
+                }
+                const StackValue value = m_stack.pop();
+                const auto* blockPtr = std::get_if<EzBlockPtr>(&value);
+                if (blockPtr == nullptr || !*blockPtr) {
+                    throw fail("[ERROR]: call: expected block");
+                }
+                const auto& block = **blockPtr;
+                const auto blockIndex = static_cast<std::size_t>(block.codeIndex);
+                if (block.codeIndex < 0 || blockIndex >= m_program.blocks.size() ||
+                    m_program.blocks[blockIndex].value.get() != blockPtr->get()) {
+                    throw fail("[VM]: Cannot call an uncompiled block");
+                }
+
+                if (m_callDepth >= m_limits.maxCallDepth) {
+                    throw fail("[ERROR]: Maximum call depth exceeded");
+                }
+
+                const BytecodeBlock& compiled = m_program.blocks[blockIndex];
+                if (compiled.length == 0) {
+                    advanceIP();
+                    break;
+                }
+
+                Frame frame;
+                frame.returnIp = m_ip + 1;
+                frame.word = "<block>";
+                frame.blockBase = m_blockFrameIndex.size();
+                int32_t module = 0;
+                const auto moduleIt = std::find(m_program.modules.begin(), m_program.modules.end(),
+                                                block.moduleName);
+                if (moduleIt != m_program.modules.end()) {
+                    module = static_cast<int32_t>(moduleIt - m_program.modules.begin());
+                } else if (!m_frames.empty()) {
+                    module = m_frames.back().module;
+                }
+                frame.module = module;
+                m_frames.push_back(std::move(frame));
+                ++m_callDepth;
+                m_ip = compiled.entry;
                 break;
             }
             case OpCode::CALL: {

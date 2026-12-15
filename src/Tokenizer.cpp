@@ -64,6 +64,8 @@ std::vector<Token> Tokenizer::tokenize() {
         {"break", TokenType::BREAK},
         {"return", TokenType::RETURN},
         {"word", TokenType::WORD},
+        {"quote", TokenType::QUOTE},
+        {"call", TokenType::CALL},
 
 
         // Variables

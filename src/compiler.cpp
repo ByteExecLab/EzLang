@@ -101,6 +101,7 @@ namespace {
                 case TokenType::IF:
                 case TokenType::WHILE:
                 case TokenType::FOR:
+                case TokenType::QUOTE:
                     ++depth;
                     break;
                 case TokenType::END:
@@ -156,6 +157,7 @@ namespace {
                 case TokenType::IF:
                 case TokenType::WHILE:
                 case TokenType::FOR:
+                case TokenType::QUOTE:
                     ++depth;
                     break;
                 case TokenType::DO:
@@ -222,6 +224,7 @@ namespace {
                 case TokenType::IF:
                 case TokenType::WHILE:
                 case TokenType::FOR:
+                case TokenType::QUOTE:
                     ++depth;
                     break;
                 case TokenType::ENDIF:
@@ -264,6 +267,7 @@ namespace {
                 case TokenType::IF:
                 case TokenType::WHILE:
                 case TokenType::FOR:
+                case TokenType::QUOTE:
                     ++depth;
                     break;
                 case TokenType::ELSE:
@@ -346,14 +350,22 @@ BytecodeProgram compiler::compileToBytecode(const std::vector<Token> &tokens,
     // A word body is a lexical scope, so a definition inside one is found by
     // the calls that run while it is open, not by the module. The token stream
     // already nests, so a stack of open word ends gives each header its depth.
+    // A `quote ... end` is also a lexical scope: words defined inside it are
+    // nested and only visible while that quote body runs.
     std::vector<std::size_t> openWordEnds;
     std::vector<int32_t> openWordSites;
-    for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
         while (!openWordEnds.empty() && i >= openWordEnds.back()) {
             openWordEnds.pop_back();
             openWordSites.pop_back();
         }
-        if (tokens[i].type != TokenType::WORD || tokens[i + 1].type != TokenType::IDENTIFIER) {
+        if (tokens[i].type == TokenType::QUOTE) {
+            openWordEnds.push_back(matchingEnd(tokens, i));
+            openWordSites.push_back(-1); // lexical scope, not a word
+            continue;
+        }
+        if (tokens[i].type != TokenType::WORD || i + 1 >= tokens.size() ||
+            tokens[i + 1].type != TokenType::IDENTIFIER) {
             continue;
         }
         const auto& name = std::get<std::string>(tokens[i + 1].value);
@@ -1246,6 +1258,65 @@ namespace {
                 emit(Instruction(OpCode::STRUCT_ACCESS), tokenIndex);
                 break;
 
+            // `quote ... end` is a first-class block value. Compile the body as an
+            // anonymous word body, then emit PUSH_BLOCK so executing the quote
+            // literal pushes the block rather than running the body.
+            case TokenType::QUOTE: {
+                const std::size_t end = matchingEnd(tokens, tokenIndex);
+                if (end >= tokens.size()) {
+                    throw EzException(EzError{
+                        .phase = EzErrorPhase::Parse,
+                        .message = "[ERROR]: Unclosed quote block",
+                        .module = token.module, .line = token.line, .column = token.column,
+                        .snippet = {}
+                    });
+                }
+
+                // Jump over the body at run time: the body executes only when called.
+                const std::size_t skipAt = program.code.size();
+                emit(Instruction(OpCode::JUMP_FORWARD), tokenIndex);
+
+                const std::size_t bodyStart = program.code.size();
+                wordFrames.push_back(bodyStart);
+                emit(Instruction(OpCode::BLOCK_ENTER, 0), tokenIndex);
+
+                const std::vector<Token> bodyTokens(tokens.begin() + static_cast<long>(tokenIndex + 1),
+                                                    tokens.begin() + static_cast<long>(end));
+                const std::size_t firstInstruction = program.code.size();
+                std::vector<LoopPatch> quoteLoops;
+                compileInto(program, bodyTokens, nameConstants, words, natives, wordsElsewhere,
+                            globalsHere, globalsElsewhere, quoteLoops, wordDepth + 1, 0,
+                            tokenOffset + tokenIndex + 1);
+                for (std::size_t i = firstInstruction; i < program.code.size(); ++i) {
+                    program.tokenIndex[i] += tokenIndex + 1;
+                }
+
+                emit(Instruction(OpCode::RET), end);
+                const std::size_t bodyLength = program.code.size() - bodyStart;
+                wordFrames.pop_back();
+                program.code[skipAt].argInt = static_cast<int32_t>(program.code.size() - skipAt);
+
+                // Register the compiled block and push it when the quote is reached.
+                auto blockValue = std::make_shared<EzBlock>();
+                blockValue->body = bodyTokens;
+                blockValue->moduleName = token.module;
+                blockValue->line = token.line;
+                blockValue->column = token.column;
+                blockValue->codeIndex = static_cast<int32_t>(program.blocks.size());
+                program.blocks.push_back(BytecodeBlock{
+                    .value = blockValue,
+                    .entry = bodyStart,
+                    .length = bodyLength,
+                });
+                emit(Instruction(OpCode::PUSH_BLOCK, static_cast<int32_t>(program.blocks.size() - 1)), tokenIndex);
+
+                tokenIndex = end;
+                break;
+            }
+            case TokenType::CALL: {
+                emit(Instruction(OpCode::CALL_BLOCK), tokenIndex);
+                break;
+            }
             case TokenType::IDENTIFIER: {
                 const auto& name = std::get<std::string>(token.value);
                 // A name some call defines lexically can shadow a module word

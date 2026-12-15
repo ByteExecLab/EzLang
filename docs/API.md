@@ -104,7 +104,8 @@ using StackValue = std::variant<
     std::string,
     bool,
     EzTablePtr,
-    EzUserDataPtr
+    EzUserDataPtr,
+    EzBlockPtr
 >;
 ```
 
@@ -117,12 +118,17 @@ Current host-visible value kinds:
 - `bool`
 - `EzTablePtr`: shared table value used for both arrays and structs
 - `EzUserDataPtr`: opaque host-owned userdata
+- `EzBlockPtr`: first-class quoted block (`quote ... end`), executed with `call`
 
 Notes:
 
 - Arrays and structs are now one runtime type internally: `EzTable`
 - Tables are shared through `std::shared_ptr`
 - Userdata is also shared through `std::shared_ptr`
+- Blocks are shared through `std::shared_ptr<EzBlock>`; copying a block value
+  passes the handle, not a copy of its body
+- Evaluating a `quote` charges one allocation unit, and `call` takes one
+  `maxCallDepth` slot, on both engines
 - A table value is a **reference**: `dup`, `let`, `set`, `@name`, `table-get` and a
   word argument all copy the `shared_ptr`, so script and host see the same table.
   Writing through one copy is visible through the others. `table-copy` makes a new
@@ -151,6 +157,28 @@ Current language mapping:
 
 - `[ ... ]` produces a table with integer keys `0..n-1`
 - `{ "key" value ... }` produces a table with string keys
+
+### `EzBlock` / `EzBlockPtr`
+
+Declared in [EzBlock.h](../src/EzBlock.h).
+
+```cpp
+struct EzBlock {
+    std::vector<Token> body;
+    std::string moduleName;
+    std::size_t line = 0, column = 0;
+    int32_t codeIndex = -1;
+};
+
+using EzBlockPtr = std::shared_ptr<EzBlock>;
+```
+
+`quote ... end` creates a block value. `call` pops one from the stack and runs
+its body on that same stack; printing a block shows `<block>` and `trace` names
+its type `block`. A block executes in its defining module, so words and globals
+resolve there, but it is not a closure: it cannot see the caller's locals, and
+`return` ends only the block. `codeIndex` is the compiled VM block-table entry;
+`-1` means an interpreter-created block.
 
 ### `EzUserData`
 
@@ -553,8 +581,10 @@ Compiles the token stream to bytecode and runs the VM.
 This is currently a one-shot execution path, not the main embedding API. The
 `EzRuntimeLimits` overload applies the same limits the interpreter honours:
 the instruction budget and cancel hook are checked on every dispatch, call
-depth counts word calls (not block frames), and the value stack, table entries,
-string bytes and aggregate allocation budget are all bounded. Native words run
+depth counts word calls and quoted-block calls (not block frames), and the
+value stack, table entries, string bytes and aggregate allocation budget are
+all bounded. Evaluating a `quote` spends one allocation unit just as it does on
+the interpreter. Native words run
 against a runtime created with the same limits, and share its allocation
 budget, so a script cannot spend the budget twice by mixing VM literals with
 table helpers.
@@ -613,17 +643,19 @@ struct EzRuntimeLimits {
 Fields:
 
 - `instructionBudget`: maximum executed tokens/instructions per initialize/call cycle
-- `maxCallDepth`: maximum nested user-word depth
+- `maxCallDepth`: maximum nested user-word and quoted-block call depth
 - `cancelRequested`: optional host callback; return `true` to cancel execution
 - `maxStackDepth`: maximum number of values on the interpreter stack
 - `maxTableEntries`: maximum entries in any single array or table
 - `maxStringBytes`: maximum length of any single string value
-- `maxAllocationBudget`: aggregate runtime-created units per initialize/call cycle; table entries and concatenated string bytes each cost units
+- `maxAllocationBudget`: aggregate runtime-created units per initialize/call cycle; table entries, concatenated string bytes and quoted blocks each cost units
 
 Limits are applied before every `initialize()`, `callWord()`,
 `callWordInModule()` and their protected forms, and to each one-shot
 `EzEngine::runVm()` call. The allocation budget resets for each call cycle,
-while container and string limits apply to individual values.
+while container and string limits apply to individual values. `quote` and
+`call` are checked by both engines: a quote spends an allocation unit when it is
+evaluated, and every block call consumes a call-depth slot.
 When a limit is exceeded, the protected call returns a runtime `EzError` instead
 of growing without bound; `runVm()` throws the same structured `EzException`.
 
@@ -1059,6 +1091,7 @@ available to every runtime without host setup.
 | Word | Stack effect | Notes |
 | --- | --- | --- |
 | `array-push` | `( table value -- table )` | appends at the next integer key |
+| `array-map` | `( table block -- table )` | calls `block` for each element and returns a new table; EzLang word in `std/std_array.ez` |
 | `array-pop` | `( table -- value )` | errors on an empty array |
 | `array-del` | `( table index -- table )` | idempotent |
 | `table-len` | `( table -- int )` | counts all entries |
@@ -1076,6 +1109,12 @@ They are ordinary native words, so they run inside the host's runtime limits:
 budget for the entries they add, and `table-set`, `table-copy`, `table-values` and
 `table-merge` are bounded by `maxTableEntries`. Replacing an existing key allocates
 nothing.
+
+`array-map` is an EzLang word, not a native: include `std/std_array.ez` to load
+it. It calls the supplied block once per element in index order, passing the
+element on the shared stack and collecting what the block leaves there. The
+callback runs under the normal call-depth and allocation checks, so a recursive
+or quote-heavy callback cannot escape the host's limits.
 
 ---
 
@@ -1222,18 +1261,23 @@ Call frames:
 `EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm`
 compiles the same tokens to bytecode and runs them as a **one-shot** execution
 path; reusable runtimes are the interpreter path. Both engines agree on every
-script in the test suite — **52/52 scripts, 163/163 checks, 0 known gaps** — and
+script in the test suite — **59/59 scripts, 327/327 checks, 0 known gaps** — and
 `ezlang_parity_tests` fails when they diverge.
 
 The VM runs literals, arithmetic (including int-only `%`), `print`, the variable
 forms (`let`, `set`, `var`, `const`, `@name`, `value ! name`), word definitions
 and calls, `if`/`else`/`endif`, `while`/`do`/`end`, `start limit for name ...
 end`, `break`, `continue`, `return`, the six comparisons, the stack shufflers,
-table literals and accessors, block frames, the `trace` debug word, and the
-host's native words. It follows the interpreter's rules for all of them:
+table literals and accessors, block frames, quoted blocks and `call`, the
+`array-map` stdlib word, the `trace` debug word, and the host's native words.
+It follows the interpreter's rules for all of them:
 a frame per call, `let` refusing a rebind, `set` reaching only a local it can
 see, globals only through their explicit syntax, a `const` refusing assignment,
 arity checked at the call site, and a call-depth limit.
+
+Quoted blocks execute in their defining module's word and global environment,
+with their own locals; `call` respects `maxCallDepth` and evaluating a `quote`
+respects the allocation budget on both engines.
 
 `trace` writes its dump through `EzHostIo`, and both engines render it with the
 same formatter, so the text is byte-identical. Every token the tokenizer

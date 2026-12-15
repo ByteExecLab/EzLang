@@ -54,6 +54,10 @@ std::string Utils::toDisplayString(const StackValue& value, const bool quoteStri
             }
 
             return "<userdata:" + v->typeName + ">";
+        } else if constexpr (std::is_same_v<T, EzBlockPtr>) {
+            // A quote is an opaque callable value, not a listing of its body:
+            // the same text comes from both engines.
+            return "<block>";
         } else {
             return "<unknown>";
         }
@@ -90,6 +94,8 @@ std::string Utils::traceText(const std::vector<StackValue>& values) {
                 return "table";
             } else if constexpr (std::is_same_v<T, EzUserDataPtr>) {
                 return "userdata";
+            } else if constexpr (std::is_same_v<T, EzBlockPtr>) {
+                return "block";
             } else {
                 return "unknown";
             }

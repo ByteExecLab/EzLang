@@ -29,6 +29,8 @@ enum class TokenType: uint8_t {
     // Control
     IF, ELSE, WHILE, DO, FOR, END, ENDIF, CONTINUE, BREAK, RETURN,
 
+    QUOTE, CALL,
+
     /**
      * A synthetic token the bytecode compiler uses in place of the `word`
      * header when it compiles a body, so the body's token positions line up
@@ -305,6 +307,8 @@ inline std::string tokenTypeToString(const TokenType type) {
         {TokenType::GREATER_THAN, "GREATER_THAN"},
         {TokenType::GREATER_THAN_EQUALS, "GREATER_THAN_EQUALS"},
         {TokenType::ZERO_CHECK, "ZERO_CHECK"},
+        {TokenType::QUOTE, "QUOTE"},
+        {TokenType::CALL, "CALL"},
 
         // Frame/function based variable functions
         {TokenType::LET, "LET"},

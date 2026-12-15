@@ -57,7 +57,7 @@ the core.
 
 | Document | Status | Covers |
 | --- | --- | --- |
-| [API reference](API.md) | Current for v1.0.0 | Host-facing C++ types, engine, runtime, loader |
+| [API reference](API.md) | Current for v1.0.0 | Host-facing C++ types, engine, runtime, loader, block/quote values |
 | [Embedding guide](EMBEDDING.md) | Current for v1.0.0 | Recipes, host I/O, limits, modules, call frames |
 | [Module environments](MODULE_ENVIRONMENTS.md) | Current for v1.0.0 | Per-module state, lookup, imports and exports |
 | [v1 readiness](V1_READINESS.md) | Historical | The blockers and checklist that produced v1.0.0 |
@@ -71,7 +71,7 @@ the core.
 | Language model | Stack-based, postfix, word-oriented |
 | Reference engine | Interpreter |
 | Second engine | Bytecode VM |
-| Interpreter/VM parity | 52/52 scripts, 163/163 checks, 0 known gaps |
+| Interpreter/VM parity | 59/59 scripts, 327/327 checks, 0 known gaps |
 | Host boundary | `EzEngine` → `EzCompiledProgram` → `EzRuntime` |
 | Core I/O | None; the host installs `EzHostIo` and native words |
 | Runtime limits | Instructions, call depth, stack, tables, strings, allocation, cancellation |

@@ -1,0 +1,26 @@
+; std_array.ez - small array helpers for EzLang
+; Include with #"std/std_array.ez" from the repo root, or #"../std/std_array.ez"
+; from examples/ and tests/. Paths are resolved relative to the including file.
+
+; array-map ( table quote -- table )
+;
+; Calls `quote` once for each entry of `source`, in index order. The quote
+; receives the entry on the stack and leaves its replacement there. The source
+; table is not changed; a new table is returned.
+word array-map 2
+    let callback
+    let source
+
+    [ ] let result
+    0 let index
+    source array-len let limit
+
+    while index limit < do
+        source index array-get
+        callback call
+        result swap array-push set result
+        index 1 + set index
+    end
+
+    result
+end

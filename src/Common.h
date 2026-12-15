@@ -15,10 +15,13 @@
 
 struct EzTable;
 struct EzUserData;
+struct EzBlock;
 struct EzEnvironment;
+
 using EzTablePtr = std::shared_ptr<EzTable>;
 using EzUserDataPtr = std::shared_ptr<EzUserData>;
 using EzEnvironmentPtr = std::shared_ptr<EzEnvironment>;
+using EzBlockPtr = std::shared_ptr<EzBlock>;
 
 using StackValue = std::variant<
     std::monostate,
@@ -27,7 +30,8 @@ using StackValue = std::variant<
     std::string,
     bool,
     EzTablePtr,
-    EzUserDataPtr
+    EzUserDataPtr,
+    EzBlockPtr
 >;
 
 struct EzTableKey {

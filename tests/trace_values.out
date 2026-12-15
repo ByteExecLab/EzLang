@@ -1,0 +1,23 @@
+
+[TRACE] Current Stack State:
+-------------------------------------
+Index     Type      Value
+-------------------------------------
+0         int       1
+1         string    "two"
+2         double    3.500000
+3         nil       nil
+4         table     <table entries=1>
+5         table     <table entries=1>
+-------------------------------------
+Top of stack is at index: 5
+
+
+[TRACE] Current Stack State:
+-------------------------------------
+Index     Type      Value
+-------------------------------------
+0         block     <block>
+-------------------------------------
+Top of stack is at index: 0
+
