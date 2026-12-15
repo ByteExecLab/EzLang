@@ -102,6 +102,7 @@ namespace {
                 case TokenType::WHILE:
                 case TokenType::FOR:
                 case TokenType::QUOTE:
+                case TokenType::TRY:
                     ++depth;
                     break;
                 case TokenType::END:
@@ -125,6 +126,75 @@ namespace {
         std::size_t elseToken = 0;  // index of the `else`, when there is one
         std::size_t endToken = 0;   // index of the `endif`
     };
+
+    struct TryParts {
+        std::size_t catchToken = 0;
+        std::size_t nameToken = 0;
+        std::size_t endToken = 0;
+    };
+
+    /** Finds the catch binding and matching `end` for a `try` block. */
+    TryParts findTryParts(const std::vector<Token>& tokens, const std::size_t from) {
+        TryParts result;
+        int depth = 0;
+        bool sawCatch = false;
+        for (std::size_t i = from + 1; i < tokens.size(); ++i) {
+            switch (tokens[i].type) {
+                case TokenType::WORD:
+                case TokenType::IF:
+                case TokenType::WHILE:
+                case TokenType::FOR:
+                case TokenType::QUOTE:
+                case TokenType::TRY:
+                    ++depth;
+                    break;
+                case TokenType::ENDIF:
+                    --depth;
+                    break;
+                case TokenType::CATCH:
+                    if (depth == 0 && !sawCatch) {
+                        if (i + 1 >= tokens.size() || tokens[i + 1].type != TokenType::IDENTIFIER) {
+                            throw EzException(EzError{
+                                .phase = EzErrorPhase::Parse,
+                                .message = "[ERROR]: Expected a name after 'catch'",
+                                .module = tokens[i].module, .line = tokens[i].line,
+                                .column = tokens[i].column, .snippet = {}
+                            });
+                        }
+                        result.catchToken = i;
+                        result.nameToken = i + 1;
+                        sawCatch = true;
+                        ++i; // the binding name is part of the header, not a nested block
+                    }
+                    break;
+                case TokenType::END:
+                    if (depth == 0) {
+                        if (!sawCatch) {
+                            const Token& open = tokens[from];
+                            throw EzException(EzError{
+                                .phase = EzErrorPhase::Parse,
+                                .message = "[ERROR]: 'try' requires a 'catch' clause",
+                                .module = open.module, .line = open.line,
+                                .column = open.column, .snippet = {}
+                            });
+                        }
+                        result.endToken = i;
+                        return result;
+                    }
+                    --depth;
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        const Token& open = tokens[from];
+        throw EzException(EzError{
+            .phase = EzErrorPhase::Parse,
+            .message = "[ERROR]: Unclosed try block",
+            .module = open.module, .line = open.line, .column = open.column, .snippet = {}
+        });
+    }
 
     /**
      * The jumps emitted for `break` since the innermost loop opened.
@@ -158,6 +228,7 @@ namespace {
                 case TokenType::WHILE:
                 case TokenType::FOR:
                 case TokenType::QUOTE:
+                case TokenType::TRY:
                     ++depth;
                     break;
                 case TokenType::DO:
@@ -225,6 +296,7 @@ namespace {
                 case TokenType::WHILE:
                 case TokenType::FOR:
                 case TokenType::QUOTE:
+                case TokenType::TRY:
                     ++depth;
                     break;
                 case TokenType::ENDIF:
@@ -268,6 +340,7 @@ namespace {
                 case TokenType::WHILE:
                 case TokenType::FOR:
                 case TokenType::QUOTE:
+                case TokenType::TRY:
                     ++depth;
                     break;
                 case TokenType::ELSE:
@@ -1256,6 +1329,68 @@ namespace {
 
             case TokenType::STRUCT_ACCESS:
                 emit(Instruction(OpCode::STRUCT_ACCESS), tokenIndex);
+                break;
+
+            // `try ... catch name ... end` installs a handler around a lexical
+            // body frame. An explicit THROW_VALUE jumps to the catch entry with
+            // its payload on the stack; runtime and resource failures remain
+            // ordinary uncatchable VM failures.
+            case TokenType::TRY: {
+                const TryParts parts = findTryParts(tokens, tokenIndex);
+                const std::string catchName =
+                    std::get<std::string>(tokens[parts.nameToken].value);
+
+                const std::size_t handlerAt = program.code.size();
+                emit(Instruction(OpCode::TRY_PUSH, 0, nameConstant(catchName)), tokenIndex);
+
+                const std::size_t tryEnter = program.code.size();
+                emit(Instruction(OpCode::BLOCK_ENTER, 0), tokenIndex);
+                const std::vector<Token> tryBody(
+                    tokens.begin() + static_cast<long>(tokenIndex + 1),
+                    tokens.begin() + static_cast<long>(parts.catchToken));
+                const std::size_t tryBodyStart = program.code.size();
+                compileInto(program, tryBody, nameConstants, words, natives, wordsElsewhere,
+                            globalsHere, globalsElsewhere, loops, wordDepth,
+                            blockDepth + 1, tokenOffset + tokenIndex + 1);
+                for (std::size_t i = tryBodyStart; i < program.code.size(); ++i) {
+                    program.tokenIndex[i] += tokenIndex + 1;
+                }
+                emit(Instruction(OpCode::TRY_POP), parts.endToken);
+                emit(Instruction(OpCode::BLOCK_LEAVE), parts.endToken);
+
+                const std::size_t skipCatch = program.code.size();
+                emit(Instruction(OpCode::JUMP), parts.endToken);
+
+                const std::size_t catchEntry = program.code.size();
+                program.code[handlerAt].argInt =
+                    static_cast<int32_t>(catchEntry - handlerAt);
+                const std::size_t catchEnter = program.code.size();
+                emit(Instruction(OpCode::BLOCK_ENTER, 0), parts.catchToken);
+                emit(Instruction(OpCode::LOCAL_LET, 0, nameConstant(catchName)), parts.catchToken);
+
+                const std::vector<Token> catchBody(
+                    tokens.begin() + static_cast<long>(parts.nameToken + 1),
+                    tokens.begin() + static_cast<long>(parts.endToken));
+                const std::size_t catchBodyStart = program.code.size();
+                compileInto(program, catchBody, nameConstants, words, natives, wordsElsewhere,
+                            globalsHere, globalsElsewhere, loops, wordDepth,
+                            blockDepth + 1, tokenOffset + parts.nameToken + 1);
+                for (std::size_t i = catchBodyStart; i < program.code.size(); ++i) {
+                    program.tokenIndex[i] += parts.nameToken + 1;
+                }
+                emit(Instruction(OpCode::BLOCK_LEAVE), parts.endToken);
+
+                program.code[skipCatch].argInt =
+                    static_cast<int32_t>(program.code.size() - skipCatch);
+                for (const std::size_t enter : {tryEnter, catchEnter}) {
+                    program.code[enter].argInt =
+                        static_cast<int32_t>(enter - wordFrameStart(wordDepth));
+                }
+                tokenIndex = parts.endToken;
+                break;
+            }
+            case TokenType::THROW:
+                emit(Instruction(OpCode::THROW_VALUE), tokenIndex);
                 break;
 
             // `quote ... end` is a first-class block value. Compile the body as an

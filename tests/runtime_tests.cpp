@@ -1384,6 +1384,61 @@ end
         throw std::runtime_error(context + ": the VM should have failed");
     }
 
+    void caughtThrowsLeaveRuntimeUsable() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word recover 0
+    try
+        73 throw
+    catch problem
+        problem
+    end
+end
+word answer 0
+    42
+end
+)", "caught_throw_runtime.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "throw runtime initialize");
+
+        const auto recovered = runtime.pcallWord("recover");
+        requireOk(recovered, "caught throw word");
+        require(recovered.values.size() == 1, "the catch payload should be returned");
+        require(requireInt(recovered.values.at(0), "caught payload") == 73,
+                "catch should receive the value unchanged");
+        require(runtime.rawInterpreter().callFrames().size() == 1,
+                "catching a throw should restore the frame stack");
+
+        const auto next = runtime.pcallWord("answer");
+        requireOk(next, "call after a caught throw");
+        require(next.values.size() == 1 && requireInt(next.values.at(0), "answer") == 42,
+                "the runtime should remain usable after a caught throw");
+    }
+
+    void tryCatchCannotSwallowResourceFailures() {
+        EzEngine engine;
+        const auto allocation = engine.compile(
+            "try [ 1 ] catch problem 99 end", "try_allocation_limit.ez");
+        const EzRuntimeLimits noAllocation{.maxAllocationBudget = 0};
+
+        EzRuntime interpreted = engine.createRuntime(allocation, noAllocation);
+        requireError(interpreted.pcallInitialize(), "allocation budget exceeded",
+                     "allocation failure inside try remains uncatchable");
+        requireVmLimitFailure(engine, allocation, noAllocation,
+                              "allocation budget exceeded", "VM allocation failure inside try");
+
+        const auto cancellation = engine.compile(
+            "try 1 catch problem 99 end", "try_cancel.ez");
+        EzRuntimeLimits cancelled;
+        cancelled.cancelRequested = [] { return true; };
+        EzRuntime cancelledInterpreter = engine.createRuntime(cancellation, cancelled);
+        requireError(cancelledInterpreter.pcallInitialize(), "Execution cancelled by host",
+                     "cancellation inside try remains uncatchable");
+        requireVmLimitFailure(engine, cancellation, cancelled,
+                              "Execution cancelled by host", "VM cancellation inside try");
+    }
+
     void vmHonoursInstructionBudget() {
         EzEngine engine;
         const auto program = engine.compile(R"(
@@ -2295,6 +2350,8 @@ int main() {
         {"zeroAndNegativeLimitsAreRejectedNotIgnored", zeroAndNegativeLimitsAreRejectedNotIgnored},
         {"setRuntimeLimitsReplacesPreviousLimits", setRuntimeLimitsReplacesPreviousLimits},
         {"runawayScriptReturnsQuickly", runawayScriptReturnsQuickly},
+        {"caughtThrowsLeaveRuntimeUsable", caughtThrowsLeaveRuntimeUsable},
+        {"tryCatchCannotSwallowResourceFailures", tryCatchCannotSwallowResourceFailures},
         {"vmHonoursInstructionBudget", vmHonoursInstructionBudget},
         {"vmHonoursCallDepth", vmHonoursCallDepth},
         {"vmHonoursStackDepth", vmHonoursStackDepth},

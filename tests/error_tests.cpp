@@ -217,6 +217,24 @@ greeting print
         require(error.column == 6, "the stray endif should point at the keyword");
     }
 
+    void tryCatchStructureIsValidatedAtCompileTime() {
+        const EzError missingCatch = requireCompileError("try 1 end\n", "try_missing_catch.ez");
+        require(missingCatch.phase == EzErrorPhase::Parse,
+                "a try without catch should be a parse error");
+        require(missingCatch.message.find("requires a 'catch'") != std::string::npos,
+                "missing catch should be named in the error");
+
+        const EzError missingName = requireCompileError("try 1 catch end\n", "try_missing_name.ez");
+        require(missingName.phase == EzErrorPhase::Parse,
+                "a catch without a binding should be a parse error");
+        require(missingName.message.find("name after 'catch'") != std::string::npos,
+                "the missing catch binding should be named in the error");
+
+        const EzError strayCatch = requireCompileError("catch problem\n", "try_stray_catch.ez");
+        require(strayCatch.phase == EzErrorPhase::Parse,
+                "a catch without a try should be a parse error");
+    }
+
     void blockErrorsNameTheModuleThatContainsThem() {
         EzEngine engine(EzEngineConfig{
             .importResolver = [](const std::string&, const std::string& path) -> EzLoadedModule {
@@ -785,6 +803,7 @@ int main() {
         {"tokenizeErrorsCarryLineAndColumn", tokenizeErrorsCarryLineAndColumn},
         {"unclosedBlocksAreParseErrorsWithLocation", unclosedBlocksAreParseErrorsWithLocation},
         {"strayBlockKeywordsAreParseErrorsWithLocation", strayBlockKeywordsAreParseErrorsWithLocation},
+        {"tryCatchStructureIsValidatedAtCompileTime", tryCatchStructureIsValidatedAtCompileTime},
         {"blockErrorsNameTheModuleThatContainsThem", blockErrorsNameTheModuleThatContainsThem},
         {"runtimeErrorsAreStructuredData", runtimeErrorsAreStructuredData},
         {"unknownWordsAreStructuredRuntimeErrors", unknownWordsAreStructuredRuntimeErrors},

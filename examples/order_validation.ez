@@ -1,0 +1,28 @@
+; Reserve inventory and return structured, recoverable validation failures.
+word reserve-stock 2
+    ; Bind inputs so the comparison does not consume them.
+    let requested
+    let available
+
+    requested available > if
+        {
+            "kind" "inventory"
+            "message" "requested quantity exceeds stock"
+        } throw
+    endif
+
+    available requested -
+end
+
+; Successful order: 10 in stock minus 3 requested leaves 7.
+10 3 reserve-stock print
+
+; Rejected order: catch the domain error and continue the order workflow.
+try
+    10 14 reserve-stock print
+catch problem
+    problem "kind" table-get print
+    problem "message" table-get print
+end
+
+"Continue processing the next order" print

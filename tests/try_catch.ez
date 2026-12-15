@@ -1,0 +1,47 @@
+; Catch a user-thrown value and preserve stack values below the try.
+42
+try
+    "recoverable" throw
+catch problem
+    problem print
+end
+print
+
+; A normal protected body skips the catch branch.
+try
+    "success" print
+catch problem
+    "unexpected catch" print
+end
+
+; Throws cross word calls to the nearest enclosing handler.
+word fail-with-value 0
+    17 throw
+end
+try
+    fail-with-value
+catch problem
+    problem print
+end
+
+; Business validation: keep an order flow alive when stock is insufficient.
+word reserve-stock 2
+    let requested
+    let available
+    requested available > if
+        {
+            "kind" "inventory"
+            "message" "requested quantity exceeds stock"
+        } throw
+    endif
+    available requested -
+end
+
+10 3 reserve-stock print
+try
+    10 14 reserve-stock print
+catch problem
+    problem "kind" table-get print
+    problem "message" table-get print
+end
+"Continue processing the next order" print

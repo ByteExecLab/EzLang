@@ -28,6 +28,7 @@ enum class TokenType: uint8_t {
 
     // Control
     IF, ELSE, WHILE, DO, FOR, END, ENDIF, CONTINUE, BREAK, RETURN,
+    TRY, CATCH, THROW,
 
     QUOTE, CALL,
 
@@ -293,6 +294,9 @@ inline std::string tokenTypeToString(const TokenType type) {
         {TokenType::CONTINUE, "CONTINUE"},
         {TokenType::BREAK, "BREAK"},
         {TokenType::RETURN, "RETURN"},
+        {TokenType::TRY, "TRY"},
+        {TokenType::CATCH, "CATCH"},
+        {TokenType::THROW, "THROW"},
         {TokenType::FOR, "FOR"},
         {TokenType::END, "END"},
         {TokenType::ADD, "ADD"},

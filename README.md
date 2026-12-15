@@ -46,6 +46,7 @@ end
   - [Variables and scope](#variables-and-scope)
   - [Words](#words)
   - [Control flow](#control-flow)
+  - [Recovering from expected failures](#recovering-from-expected-failures)
   - [Tables, arrays, and structs](#tables-arrays-and-structs)
   - [Modules and imports](#modules-and-imports)
   - [Errors](#errors)
@@ -242,6 +243,8 @@ end
 | Counted loop | `0 10 for i i print end` |
 | `break` / `continue` | Exit a loop or jump to its next iteration |
 | `return` | Leave the current word or quoted block early |
+| `try` / `catch` / `end` | Catch an explicit value thrown with `throw` |
+| `throw` | Throw the top stack value to the nearest enclosing `catch` |
 | `quote` / `end` | `quote 2 * end` pushes a block value |
 | `call` | `3 quote 2 * end call print` runs a block (prints `6`) |
 
@@ -280,6 +283,25 @@ caller's locals, and `return` ends only the block:
 quote 2 * end let twice
 3 twice call print      ; 6
 ```
+
+### Recovering from expected failures
+
+Use `throw` for failures your script expects callers to handle. It pops any
+value from the stack; the nearest `catch name` binds that exact value, unchanged:
+
+```ezlang
+try
+    { "kind" "validation" "message" "health must be positive" } throw
+catch problem
+    problem "message" table-get print
+end
+```
+
+A normal `try` body skips `catch`. A caught throw discards values pushed above
+the stack depth at the start of `try`; values already consumed are not restored.
+The catch binding is local to the catch body. Built-in runtime failures and
+sandbox limits are not catchable—see the [advanced guide](docs/ADVANCED_GUIDE.md#recover-with-trycatchthrow)
+for the exact boundary and examples.
 
 ### Managed memory
 
@@ -786,7 +808,7 @@ ctest --test-dir build --output-on-failure
 | `ezlang_runtime_tests` | `EzRuntime`: protected calls, root-module context, defining-module state, imports, state hygiene, and every runtime limit on both engines |
 | `ezlang_host_io_tests` | The host boundary: silence without a sink, `EzHostIo` output and input, CLI parsing and exit codes |
 | `ezlang_error_tests` | The error contract: every phase as one `EzError`, through throwing and protected entry points, including VM and host-function failures |
-| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **60/60 agree, 0 known gaps** |
+| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **61/61 agree, 0 known gaps** |
 | `ezlang_embed_*` | The runnable examples, which double as smoke tests |
 
 Language-level tests are `.ez` scripts in `tests/` compared against their `.out`

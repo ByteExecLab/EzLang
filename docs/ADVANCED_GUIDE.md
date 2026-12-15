@@ -17,6 +17,7 @@ lifetimes, and host-controlled limits.
 
 1. [Choose the right representation](#1-choose-the-right-representation)
 2. [Use blocks as callbacks](#2-use-blocks-as-callbacks)
+   - [Recover with try/catch/throw](#recover-with-trycatchthrow)
 3. [Build an arena-backed record](#3-build-an-arena-backed-record)
 4. [Link and traverse records](#4-link-and-traverse-records)
 5. [Reuse allocations in a stack](#5-reuse-allocations-in-a-stack)
@@ -74,7 +75,38 @@ caller's locals. They remember their defining module for word/global lookup.
 Each evaluated quote spends one allocation unit, and each `call` consumes one
 call-depth slot.
 
-**Try it:** [`quote_call.ez`](../tests/quote_call.ez) ·
+### Recover with try/catch/throw
+
+Use explicit throws for expected, script-defined failures. `throw` consumes the
+top stack value, and `catch name` binds that exact value without converting or
+wrapping it:
+
+```ezlang
+try
+    { "kind" "validation" "message" "health must be positive" } throw
+catch problem
+    problem "message" table-get print
+end
+```
+
+A table makes a useful structured payload; a number, string, `nil`, block, or
+other `StackValue` works too. The nearest enclosing `catch` receives the throw,
+even when it crosses a word or a quoted-block call. If no handler exists, the
+runtime reports `[ERROR]: Uncaught throw: <value>`.
+
+The protected body and catch body each have their own local scope. On a caught
+throw, values pushed above the stack depth at `try` entry are discarded. Values
+the protected body already consumed are **not** restored. Normal completion skips
+the catch branch.
+
+> **Safety boundary:** `catch` handles only explicit `throw` values. Runtime
+> errors—type mismatches, unknown words, invalid pointers, and stack underflow—as
+> well as allocation/table/string limits, instruction/call-depth limits,
+> cancellation, and host-native failures remain uncatchable. A catch therefore
+> cannot turn a sandbox refusal into successful execution.
+
+**Try it:** [`order_validation.ez`](../examples/order_validation.ez) ·
+[`try_catch.ez`](../tests/try_catch.ez) · [Block example](../tests/quote_call.ez) ·
 [Collection words](API.md#collection-words)
 
 ---

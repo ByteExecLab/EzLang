@@ -56,6 +56,13 @@ enum class OpCode {
     PUSH_BLOCK,
     CALL_BLOCK,
 
+    // Script throws are distinct from runtime/sandbox failures. TRY_PUSH records
+    // a handler; TRY_POP removes it on normal completion; THROW_VALUE transfers
+    // the stack's top value to the nearest handler.
+    TRY_PUSH,
+    TRY_POP,
+    THROW_VALUE,
+
     // Jump over a word body when the program reaches its definition.
     JUMP_FORWARD,
 
@@ -338,6 +345,9 @@ inline const char* toString(OpCode op) {
         case OpCode::RET:           return "RET";
         case OpCode::PUSH_BLOCK:    return "PUSH_BLOCK";
         case OpCode::CALL_BLOCK:    return "CALL_BLOCK";
+        case OpCode::TRY_PUSH:      return "TRY_PUSH";
+        case OpCode::TRY_POP:       return "TRY_POP";
+        case OpCode::THROW_VALUE:   return "THROW_VALUE";
         case OpCode::JUMP_FORWARD:  return "JUMP_FORWARD";
         case OpCode::WORD_DEF:      return "WORD_DEF";
         case OpCode::LOCAL_LET:     return "LOCAL_LET";

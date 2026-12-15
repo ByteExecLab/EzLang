@@ -970,6 +970,129 @@ namespace {
     }
 
     /**
+     * `try` handles explicit script throws and nothing else. The payload is
+     * bound as the catch local without conversion, and the protected stack is
+     * trimmed back to its entry depth when control reaches the handler.
+     */
+    void bothEnginesCatchTheSameExplicitThrows() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"catch an integer payload",
+             "try 17 throw catch problem problem print end\n",
+             "17\n"},
+            {"catch nil without wrapping it",
+             "try nil throw catch problem problem print end\n",
+             "nil\n"},
+            {"catch a table payload by reference",
+             "try [ 99 ] throw catch problem problem 0 array-get print end\n",
+             "99\n"},
+            {"preserve values below the try and discard temporary values",
+             "41 try 8 9 \"recoverable\" throw catch problem problem print end print\n",
+             "\"recoverable\"\n41\n"},
+            {"skip catch after normal completion",
+             "try \"success\" print catch problem \"unexpected\" print end\n",
+             "\"success\"\n"},
+            {"catch a throw crossing a word call",
+             "word fail 0 23 throw end\n"
+             "try fail catch problem problem print end\n",
+             "23\n"},
+            {"nested handlers catch at the nearest try",
+             "try\n"
+             "    try 31 throw catch inner inner print end\n"
+             "catch outer 99 print end\n",
+             "31\n"},
+            {"catch a throw from a called quote",
+             "try quote \"from block\" throw end call\n"
+             "catch problem problem print end\n",
+             "\"from block\"\n"},
+            {"continue leaves a try handler in a loop",
+             "0 3 for i\n"
+             "    try\n"
+             "        i 1 = if continue endif\n"
+             "        i print\n"
+             "    catch problem 99 print\n"
+             "    end\n"
+             "end\n",
+             "0\n2\n"},
+            {"break leaves a try handler in a loop",
+             "0 4 for i\n"
+             "    try\n"
+             "        i 2 = if break endif\n"
+             "        i print\n"
+             "    catch problem 99 print\n"
+             "    end\n"
+             "end\n"
+             "8 print\n",
+             "0\n1\n8\n"},
+            {"return leaves a try handler with its word",
+             "word early 0\n"
+             "    try 1 print return 2 print catch problem 99 print end\n"
+             "    3 print\n"
+             "end\n"
+             "early 4 print\n",
+             "1\n4\n"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(interpreted.ok, testCase.name + ": the interpreter should run this: " +
+                                      interpreted.phase + " " + interpreted.message);
+            check(vm.ok, testCase.name + ": the VM should run this: " + vm.phase + " " + vm.message);
+            check(interpreted.output == testCase.expected,
+                  testCase.name + ": the interpreter's output should be '" + testCase.expected +
+                      "', was '" + interpreted.output + "'");
+            check(vm.output == testCase.expected,
+                  testCase.name + ": the VM's output should be '" + testCase.expected +
+                      "', was '" + vm.output + "'");
+        }
+    }
+
+    /** Runtime failures are not script throws and cannot be swallowed by catch. */
+    void bothEnginesKeepRuntimeFailuresOutsideCatch() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"uncaught explicit throw",
+             "17 throw\n",
+             "[ERROR]: Uncaught throw: 17"},
+            {"throw requires a payload",
+             "throw\n",
+             "[ERROR]: throw: stack underflow"},
+            {"runtime type errors remain uncatchable",
+             "try 1 \"not a number\" + catch problem \"caught\" print end\n",
+             "[ERROR]: Mismatched types for + operation"},
+            {"catch binding is local to the catch block",
+             "try 7 throw catch problem problem drop end\nproblem\n",
+             "[ERROR]: Unknown word 'problem'"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(!interpreted.ok, testCase.name + ": the interpreter should refuse this");
+            check(!vm.ok, testCase.name + ": the VM should refuse this too");
+            check(interpreted.message == testCase.expected,
+                  testCase.name + ": the interpreter's message should be '" + testCase.expected +
+                      "', was '" + interpreted.message + "'");
+            check(vm.message == testCase.expected,
+                  testCase.name + ": the VM's message should be '" + testCase.expected +
+                      "', was '" + vm.message + "'");
+        }
+    }
+
+    /**
      * A bad `call` is refused in exactly the same words by both engines.
      *
      * The interpreter pops the value then reports the failure; the VM does the
@@ -1185,6 +1308,8 @@ int main() {
     bothEnginesBuildTheSameTables();
     bothEnginesScopeBlocksTheSameWay();
     bothEnginesCallTheSameBlocks();
+    bothEnginesCatchTheSameExplicitThrows();
+    bothEnginesKeepRuntimeFailuresOutsideCatch();
     bothEnginesRefuseTheSameBlockCalls();
     bothEnginesUseManagedMemory();
     bothEnginesRefuseTheSameMemoryMistakes();

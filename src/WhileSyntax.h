@@ -47,6 +47,7 @@ inline EzWhileSyntax findWhileSyntax(const std::vector<Token>& tokens, const std
             case TokenType::WHILE:
             case TokenType::FOR:
             case TokenType::QUOTE:
+            case TokenType::TRY:
                 ++depth;
                 break;
             case TokenType::DO:

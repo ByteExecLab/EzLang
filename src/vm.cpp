@@ -123,6 +123,14 @@ void VM::leaveBlockFrame() {
     m_frames.erase(m_frames.begin() + static_cast<long>(index));
     m_blockFrameIndex.pop_back();
     m_blockOwners.pop_back();
+
+    // A non-local break/continue/return can jump out of a protected body before
+    // its compiler-emitted TRY_POP. The handler belongs to that body and must
+    // not accidentally catch a later throw elsewhere in the program.
+    while (!m_exceptionHandlers.empty() &&
+           m_exceptionHandlers.back().bodyBlockDepth > m_blockFrameIndex.size()) {
+        m_exceptionHandlers.pop_back();
+    }
 }
 
 bool VM::isTruly(const StackValue& value) {
@@ -368,6 +376,7 @@ void VM::run() {
     while (m_ip < code.size()) {
         checkRuntime();
 
+        try {
         switch (const Instruction& ins = code[m_ip]; ins.op) {
             case OpCode::PUSH_INT: {
                 m_stack.push((ins.argInt));
@@ -527,6 +536,39 @@ void VM::run() {
                 leaveBlockFrame();
                 advanceIP();
                 break;
+            }
+            case OpCode::TRY_PUSH: {
+                if (ins.argInt <= 0 ||
+                    static_cast<std::size_t>(static_cast<std::int64_t>(m_ip) + ins.argInt) >= code.size()) {
+                    throw fail("[VM]: Invalid catch target for TRY_PUSH");
+                }
+                m_exceptionHandlers.push_back(ExceptionHandler{
+                    .catchIp = static_cast<std::size_t>(static_cast<std::int64_t>(m_ip) + ins.argInt),
+                    .stackDepth = m_stack.size(),
+                    .frameDepth = m_frames.size(),
+                    .blockFrameDepth = m_blockFrameIndex.size(),
+                    .callDepth = m_callDepth,
+                    .arrayMarkDepth = m_arrayMarks.size(),
+                    .structMarkDepth = m_structMarks.size(),
+                    .bodyBlockDepth = m_blockFrameIndex.size() + 1
+                });
+                advanceIP();
+                break;
+            }
+            case OpCode::TRY_POP: {
+                if (m_exceptionHandlers.empty()) {
+                    throw fail("[VM]: TRY_POP without active try handler");
+                }
+                m_exceptionHandlers.pop_back();
+                advanceIP();
+                break;
+            }
+            case OpCode::THROW_VALUE: {
+                if (m_stack.empty()) {
+                    throw fail("[ERROR]: throw: stack underflow");
+                }
+                StackValue value = m_stack.pop();
+                throw EzThrownValue(std::move(value), locationAt(m_ip));
             }
             // ------------------- Table literals ------------------
             //
@@ -1350,6 +1392,27 @@ void VM::run() {
                     std::string("[VM]: Unimplemented opcode: ") + toString(ins.op)
                 );
             }
+        }
+        } catch (const EzThrownValue& thrown) {
+            if (m_exceptionHandlers.empty()) {
+                throw fail("[ERROR]: Uncaught throw: " +
+                           Utils::toDisplayString(thrown.value(), true));
+            }
+
+            const ExceptionHandler handler = m_exceptionHandlers.back();
+            m_exceptionHandlers.pop_back();
+
+            while (m_stack.size() > handler.stackDepth) {
+                m_stack.pop();
+            }
+            m_arrayMarks.resize(handler.arrayMarkDepth);
+            m_structMarks.resize(handler.structMarkDepth);
+            m_frames.resize(handler.frameDepth);
+            m_blockFrameIndex.resize(handler.blockFrameDepth);
+            m_blockOwners.resize(handler.blockFrameDepth);
+            m_callDepth = handler.callDepth;
+            m_ip = handler.catchIp;
+            m_stack.push(thrown.value());
         }
     }
 }

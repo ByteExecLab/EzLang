@@ -1323,15 +1323,16 @@ Call frames:
 `EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm`
 compiles the same tokens to bytecode and runs them as a **one-shot** execution
 path; reusable runtimes are the interpreter path. Both engines agree on every
-script in the test suite — **60/60 scripts, 383/383 checks, 0 known gaps** — and
+script in the test suite — **61/61 scripts, 443/443 checks, 0 known gaps** — and
 `ezlang_parity_tests` fails when they diverge.
 
 The VM runs literals, arithmetic (including int-only `%`), `print`, the variable
 forms (`let`, `set`, `var`, `const`, `@name`, `value ! name`), word definitions
 and calls, `if`/`else`/`endif`, `while`/`do`/`end`, `start limit for name ...
 end`, `break`, `continue`, `return`, the six comparisons, the stack shufflers,
-table literals and accessors, block frames, quoted blocks and `call`, the
-`array-map` stdlib word, the `trace` debug word, and the host's native words.
+table literals and accessors, block frames, quoted blocks and `call`,
+`try`/`catch`/`throw` for explicit script throws, the `array-map` stdlib word,
+the `trace` debug word, and the host's native words.
 It follows the interpreter's rules for all of them:
 a frame per call, `let` refusing a rebind, `set` reaching only a local it can
 see, globals only through their explicit syntax, a `const` refusing assignment,
@@ -1340,6 +1341,11 @@ arity checked at the call site, and a call-depth limit.
 Quoted blocks execute in their defining module's word and global environment,
 with their own locals; `call` respects `maxCallDepth` and evaluating a `quote`
 respects the allocation budget on both engines.
+
+`try ... catch name ... end` catches only explicit values sent by `throw`. The
+catch binding receives the original `StackValue`; runtime errors and resource
+limits remain uncatchable. A caught throw discards values above the stack depth
+at `try` entry, but does not restore values the body consumed.
 
 `trace` writes its dump through `EzHostIo`, and both engines render it with the
 same formatter, so the text is byte-identical. Every token the tokenizer

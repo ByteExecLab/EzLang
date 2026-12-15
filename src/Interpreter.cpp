@@ -251,6 +251,8 @@ Interpreter::Interpreter(std::vector<Token> tokens,
         {TokenType::RETURN, [this]() { executeReturn(); }},
         {TokenType::QUOTE, [this]() { executeQuote(); }},
         {TokenType::CALL, [this]() { executeCall(); }},
+        {TokenType::TRY, [this]() { m_controlSignal = executeTry(); }},
+        {TokenType::THROW, [this]() { executeThrow(); }},
 
         // Utils
         {TokenType::PRINT, [this]() { executePrint(); }},
@@ -800,7 +802,8 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
         });
     };
 
-    for (const auto & tok : tokens) {
+    for (std::size_t tokenIndex = 0; tokenIndex < tokens.size(); ++tokenIndex) {
+        const Token& tok = tokens[tokenIndex];
         switch (tok.type) {
 
             // ----- Block openers -----
@@ -824,6 +827,10 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
                 stack.push_back({.kind = BlockKind::Quote, .startToken = tok, .sawElse = false});
                 break;
 
+            case TokenType::TRY:
+                stack.push_back({.kind = BlockKind::Try, .startToken = tok, .sawElse = false});
+                break;
+
             // ----- ELSE -----
             case TokenType::ELSE: {
                 if (stack.empty() || stack.back().kind != BlockKind::If) {
@@ -831,6 +838,22 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
                 }
                 if (stack.back().sawElse) {
                     errorAt("[ERROR]: Multiple 'else' clauses for one 'if'", tok);
+                }
+                stack.back().sawElse = true;
+                break;
+            }
+
+            // ----- CATCH -----
+            case TokenType::CATCH: {
+                if (stack.empty() || stack.back().kind != BlockKind::Try) {
+                    errorAt("[ERROR]: 'catch' without matching 'try'", tok);
+                }
+                if (tokenIndex + 1 >= tokens.size() ||
+                    tokens[tokenIndex + 1].type != TokenType::IDENTIFIER) {
+                    errorAt("[ERROR]: Expected a name after 'catch'", tok);
+                }
+                if (stack.back().sawElse) {
+                    errorAt("[ERROR]: Multiple 'catch' clauses for one 'try'", tok);
                 }
                 stack.back().sawElse = true;
                 break;
@@ -866,7 +889,10 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
                     errorAt("[ERROR]: 'end' without matching block", tok);
                 }
 
-                if (const BlockKind kind = stack.back().kind; kind == BlockKind::While || kind == BlockKind::Word || kind == BlockKind::For || kind == BlockKind::Quote) {
+                if (const BlockKind kind = stack.back().kind; kind == BlockKind::While || kind == BlockKind::Word || kind == BlockKind::For || kind == BlockKind::Quote || kind == BlockKind::Try) {
+                    if (kind == BlockKind::Try && !stack.back().sawElse) {
+                        errorAt("[ERROR]: 'try' requires a 'catch' clause", tok);
+                    }
                     stack.pop_back();
                 } else {
                     errorAt("[ERROR]: 'end' used to close non-loop / non-word block", tok);
@@ -914,6 +940,7 @@ void Interpreter::validateBlocks(const std::vector<Token> &tokens) {
             case BlockKind::Word:  kindStr = "word";  break;
             case BlockKind::For:   kindStr = "for";   break;
             case BlockKind::Quote: kindStr = "quote"; break;
+            case BlockKind::Try: kindStr = "try"; break;
         }
 
         const Token& start = unclosed.startToken;
@@ -1565,6 +1592,104 @@ ControlSignal Interpreter::executeCall() {
     }
 }
 
+ControlSignal Interpreter::executeTry() {
+    const std::size_t tryPos = m_pos;
+    const Token tryToken = consume(TokenType::TRY, "[ERROR]: Expected 'try'");
+    std::vector<Token> tryBody;
+    std::vector<Token> catchBody;
+    Token catchToken(TokenType::CATCH);
+    std::string catchName;
+    bool inCatch = false;
+    int nestedDepth = 0;
+
+    while (m_pos < m_tokens.size()) {
+        const Token token = m_tokens[m_pos];
+        switch (token.type) {
+            case TokenType::WORD:
+            case TokenType::IF:
+            case TokenType::WHILE:
+            case TokenType::FOR:
+            case TokenType::QUOTE:
+            case TokenType::TRY:
+                ++nestedDepth;
+                (inCatch ? catchBody : tryBody).push_back(consume());
+                break;
+            case TokenType::ENDIF:
+                --nestedDepth;
+                (inCatch ? catchBody : tryBody).push_back(consume());
+                break;
+            case TokenType::END:
+                if (nestedDepth == 0) {
+                    if (!inCatch) {
+                        throw std::runtime_error("[ERROR]: 'try' requires a 'catch' clause");
+                    }
+                    consume(TokenType::END, "[ERROR]: Expected 'end' to close try");
+                    const std::size_t stackBase = m_stack.size();
+                    const std::size_t arrayMarkBase = m_arrayMarks.size();
+                    const std::size_t structMarkBase = m_structMarks.size();
+                    const std::size_t previousErrorPos = m_errorPos;
+
+                    try {
+                        const ControlSignal signal = executeBlockScoped(tryBody, tryToken);
+                        m_errorPos = previousErrorPos;
+                        return signal;
+                    } catch (const EzThrownValue& thrown) {
+                        // A throw unwinds values produced by the protected body,
+                        // but values it consumed from below the entry depth are
+                        // intentionally not reconstructed.
+                        while (m_stack.size() > stackBase) {
+                            m_stack.pop();
+                        }
+                        m_arrayMarks.resize(arrayMarkBase);
+                        m_structMarks.resize(structMarkBase);
+                        m_errorPos = previousErrorPos;
+
+                        const ControlSignal signal = executeBlockScoped(
+                            catchBody, catchToken, &catchName, &thrown.value());
+                        return signal;
+                    }
+                }
+                --nestedDepth;
+                (inCatch ? catchBody : tryBody).push_back(consume());
+                break;
+            case TokenType::CATCH:
+                if (nestedDepth == 0 && !inCatch) {
+                    catchToken = consume(TokenType::CATCH, "[ERROR]: Expected 'catch'");
+                    if (m_pos >= m_tokens.size() || m_tokens[m_pos].type != TokenType::IDENTIFIER) {
+                        m_errorPos = m_pos;
+                        throw std::runtime_error("[ERROR]: Expected a name after 'catch'");
+                    }
+                    catchName = std::get<std::string>(consume().value);
+                    inCatch = true;
+                } else {
+                    (inCatch ? catchBody : tryBody).push_back(consume());
+                }
+                break;
+            default:
+                (inCatch ? catchBody : tryBody).push_back(consume());
+                break;
+        }
+    }
+
+    m_errorPos = tryPos;
+    throw std::runtime_error("[ERROR]: Unbalanced try: missing 'end'");
+}
+
+ControlSignal Interpreter::executeThrow() {
+    const std::size_t throwPos = m_pos;
+    consume(TokenType::THROW, "[ERROR]: Expected 'throw'");
+    if (m_stack.empty()) {
+        m_errorPos = throwPos;
+        throw std::runtime_error("[ERROR]: throw: stack underflow");
+    }
+
+    StackValue value = m_stack.pop();
+    m_errorPos = throwPos;
+    EzError location = locationAt(throwPos);
+    location.trace = callTrace();
+    throw EzThrownValue(std::move(value), std::move(location));
+}
+
 void Interpreter::defineVariable(const bool isConst) {
     // Stack: [..., initialValue]
     // `0 var x` is the same as `0 ! x`: the value on top of the stack becomes the
@@ -2074,6 +2199,19 @@ std::vector<StackValue> Interpreter::callWordImpl(const std::string& name, const
         }
         restoreMarks();
         throw;
+    } catch (const EzThrownValue& thrown) {
+        while (m_stack.size() > stackBase) {
+            m_stack.pop();
+        }
+        restoreMarks();
+        EzException wrapped = makeRuntimeException(
+            "[ERROR]: Uncaught throw: " + Utils::toDisplayString(thrown.value(), true),
+            thrown.location());
+        EzError error = wrapped.error();
+        if (!thrown.location().trace.empty()) {
+            error.trace = thrown.location().trace;
+        }
+        throw EzException(std::move(error));
     } catch (const std::exception& e) {
         // A plain failure from below (stack, native word, table helper) becomes
         // a structured runtime error positioned at the current token.
@@ -2370,6 +2508,11 @@ ControlSignal Interpreter::executeBlock(const std::vector<Token> &block) {
         m_pos = oldPos;
         m_controlSignal = oldControlSignal;
         throw;
+    } catch (const EzThrownValue&) {
+        m_tokens = oldTokens;
+        m_pos = oldPos;
+        m_controlSignal = oldControlSignal;
+        throw;
     } catch (const std::exception& e) {
         const auto wrapped = makeRuntimeException(e.what());
         m_tokens = oldTokens;
@@ -2549,6 +2692,7 @@ std::pair<std::vector<Token>, std::vector<Token>> Interpreter::collectIfElseEndi
     bool inElse = false;
     bool sawElse = false;
     int ifDepth = 1; // We are already inside an IF
+    int otherBlockDepth = 0;
 
     while (m_pos < m_tokens.size()) {
         const Token& tok = m_tokens[m_pos];
@@ -2560,8 +2704,17 @@ std::pair<std::vector<Token>, std::vector<Token>> Interpreter::collectIfElseEndi
                 (inElse ? elseBranch : ifBranch).push_back(consume());
                 break;
             }
+            case TokenType::WORD:
+            case TokenType::WHILE:
+            case TokenType::FOR:
+            case TokenType::QUOTE:
+            case TokenType::TRY: {
+                ++otherBlockDepth;
+                (inElse ? elseBranch : ifBranch).push_back(consume());
+                break;
+            }
             case TokenType::ELSE: {
-                if (ifDepth == 1) {
+                if (ifDepth == 1 && otherBlockDepth == 0) {
                     // ELSE for the current IF
                     if (sawElse) {
                         m_errorPos = m_pos;
@@ -2587,6 +2740,13 @@ std::pair<std::vector<Token>, std::vector<Token>> Interpreter::collectIfElseEndi
                     // ENDIF for inner IF, just store it
                     (inElse ? elseBranch : ifBranch).push_back(consume());
                 }
+                break;
+            }
+            case TokenType::END: {
+                if (otherBlockDepth > 0) {
+                    --otherBlockDepth;
+                }
+                (inElse ? elseBranch : ifBranch).push_back(consume());
                 break;
             }
             default: {
@@ -2754,6 +2914,7 @@ std::vector<Token> Interpreter::collectBlockUntilEnd() {
             case TokenType::FOR:
             case TokenType::WORD:
             case TokenType::QUOTE:
+            case TokenType::TRY:
             case TokenType::IF: {
                 ++depth;
                 block.push_back(consume());
@@ -3222,6 +3383,16 @@ void Interpreter::execute() {
         }
         catch (const EzException&) {
             throw;
+        }
+        catch (const EzThrownValue& thrown) {
+            EzException wrapped = makeRuntimeException(
+                "[ERROR]: Uncaught throw: " + Utils::toDisplayString(thrown.value(), true),
+                thrown.location());
+            EzError error = wrapped.error();
+            if (!thrown.location().trace.empty()) {
+                error.trace = thrown.location().trace;
+            }
+            throw EzException(std::move(error));
         }
         catch (const std::exception& e) {
             throw makeRuntimeException(e.what());

@@ -40,6 +40,21 @@ using StackValue = std::variant<
     EzPointerPtr
 >;
 
+/** A script-level throw. Kept distinct from runtime/sandbox failures. */
+class EzThrownValue final : public std::exception {
+public:
+    explicit EzThrownValue(StackValue value, EzError location = {})
+        : m_value(std::move(value)), m_location(std::move(location)) {}
+
+    [[nodiscard]] const StackValue& value() const noexcept { return m_value; }
+    [[nodiscard]] const EzError& location() const noexcept { return m_location; }
+    [[nodiscard]] const char* what() const noexcept override { return "EzLang script throw"; }
+
+private:
+    StackValue m_value;
+    EzError m_location;
+};
+
 struct EzTableKey {
     std::variant<int, std::string> value;
 

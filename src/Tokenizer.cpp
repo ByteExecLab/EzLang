@@ -66,6 +66,9 @@ std::vector<Token> Tokenizer::tokenize() {
         {"word", TokenType::WORD},
         {"quote", TokenType::QUOTE},
         {"call", TokenType::CALL},
+        {"try", TokenType::TRY},
+        {"catch", TokenType::CATCH},
+        {"throw", TokenType::THROW},
 
 
         // Variables

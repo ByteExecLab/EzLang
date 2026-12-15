@@ -116,6 +116,17 @@ private:
      * The top-level frame is always there, so `let` at the top level binds into
      * the program itself and `set` never reaches past a call boundary.
      */
+    struct ExceptionHandler {
+        std::size_t catchIp = 0;
+        std::size_t stackDepth = 0;
+        std::size_t frameDepth = 0;
+        std::size_t blockFrameDepth = 0;
+        std::size_t callDepth = 0;
+        std::size_t arrayMarkDepth = 0;
+        std::size_t structMarkDepth = 0;
+        std::size_t bodyBlockDepth = 0;
+    };
+
     struct Frame {
         std::unordered_map<std::string, StackValue> locals;
 
@@ -198,6 +209,7 @@ private:
      */
     std::vector<std::size_t> m_blockFrameIndex;
     std::vector<std::size_t> m_blockOwners;
+    std::vector<ExceptionHandler> m_exceptionHandlers;
 
     /** Drops the innermost block frame, unless it belongs to a caller. */
     void leaveBlockFrame();

@@ -17,6 +17,8 @@ The first release of the embeddable EzLang engine.
   executes it; `array-map` maps an array with a block callback.
 - Managed arenas and checked pointers: `arena-new`, `alloc`, `ptr-add`, `load`,
   `store`, `free` and `arena-free`; stale and out-of-bounds handles are refused.
+- Explicit exceptions: `throw` sends any stack value to the nearest `catch`; runtime
+  faults and sandbox/resource failures remain uncatchable.
 
 ### Embedding
 
@@ -33,7 +35,7 @@ The first release of the embeddable EzLang engine.
 ### VM
 
 - The bytecode VM agrees with the interpreter on every script the test suite
-  runs: **60/60 scripts, 0 recorded gaps**.
+  runs: **61/61 scripts, 0 recorded gaps**.
 - Runtime limits are enforced on the VM as well as the interpreter, including
   quoted-block calls and quote allocation.
 - Nested words, module environments, blocks-as-frames, tables, natives, quoted

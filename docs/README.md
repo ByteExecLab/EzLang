@@ -18,7 +18,7 @@ the core.
 | If you want to… | Read |
 | --- | --- |
 | Embed EzLang in a C++ application | [Embedding guide](EMBEDDING.md) |
-| Build arena-backed records, linked structures, and callbacks | [Advanced guide](ADVANCED_GUIDE.md) |
+| Build arena-backed records, linked structures, callbacks, and recoverable script errors | [Advanced guide](ADVANCED_GUIDE.md) |
 | Look up a type or method | [API reference](API.md) |
 | Understand module isolation and imports | [Module environments](MODULE_ENVIRONMENTS.md) |
 | See how v1.0.0 was verified | [v1 readiness record](V1_READINESS.md) |
@@ -52,6 +52,8 @@ the core.
 - [`embed_sandbox.cpp`](../examples/embed_sandbox.cpp) — limits and cancellation
 - [`embed_values.cpp`](../examples/embed_values.cpp) — tables and userdata
 - [`all.ez`](../examples/all.ez) — the language tour
+- [`try_catch.ez`](../tests/try_catch.ez) — recover from explicit throws
+- [`order_validation.ez`](../examples/order_validation.ez) — catch an inventory validation error
 - [`game_world.ez`](../examples/game_world.ez) — linked entities and pointer-based updates
 - [`arena_stack.ez`](../examples/arena_stack.ez) — a reusable arena-backed stack
 
@@ -76,7 +78,7 @@ the core.
 | Language model | Stack-based, postfix, word-oriented |
 | Reference engine | Interpreter |
 | Second engine | Bytecode VM |
-| Interpreter/VM parity | 60/60 scripts, 383/383 checks, 0 known gaps |
+| Interpreter/VM parity | 61/61 scripts, 443/443 checks, 0 known gaps |
 | Host boundary | `EzEngine` → `EzCompiledProgram` → `EzRuntime` |
 | Core I/O | None; the host installs `EzHostIo` and native words |
 | Runtime limits | Instructions, call depth, stack, tables, strings, arena cells, allocation, cancellation |

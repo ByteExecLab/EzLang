@@ -70,7 +70,7 @@ enum class ControlSignal {
     Return, ///< Return from the current user-defined word.
 };
 
-enum class BlockKind { If, While, Word, For, Quote };
+enum class BlockKind { If, While, Word, For, Quote, Try };
 struct BlockFrame {
     BlockKind kind;
     Token startToken;
@@ -1244,6 +1244,8 @@ private:
 
     ControlSignal executeQuote();
     ControlSignal executeCall();
+    ControlSignal executeTry();
+    ControlSignal executeThrow();
 
     /**
      * Renders a value to the host I/O sink.

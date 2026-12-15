@@ -13,6 +13,7 @@ The C++ examples are standalone C++20 programs linking `ezlang_core`; they are b
 | [`memory_reuse.ez`](memory_reuse.ez) | Free an allocation, reuse its range, and keep old pointers invalid. |
 | [`game_world.ez`](game_world.ez) | Simulate combat across linked entity records, update health through pointers, and free the world arena. |
 | [`arena_stack.ez`](arena_stack.ez) | Implement a LIFO stack from linked arena nodes, then reuse freed allocations. |
+| [`order_validation.ez`](order_validation.ez) | Validate an inventory request, catch a structured domain error, and continue processing. |
 
 Build and run from the repository root:
 
@@ -24,9 +25,9 @@ ctest --test-dir build -C Release --output-on-failure
 
 For single-configuration generators, omit `--config Release` and `-C Release`.
 
-The `.ez` memory examples are standalone scripts, not CMake targets. Run one with
-`build/ezlang examples/memory_record.ez`; add `--vm` before the path to run it on
-the bytecode VM. The `.out` file beside each script shows expected output.
+The `.ez` language examples are standalone scripts, not CMake targets. Run one with
+`build/ezlang examples/order_validation.ez`; add `--vm` before the path to run it
+on the bytecode VM. The `.out` file beside each script shows expected output.
 
 Executables use the `ezlang_` prefix, for example `ezlang_embed_basic` and `ezlang_embed_modules`. On multi-configuration generators they are in the configuration-specific build directory.
 
