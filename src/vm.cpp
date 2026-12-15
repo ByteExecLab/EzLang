@@ -1070,6 +1070,11 @@ void VM::run() {
                 } catch (const std::exception& e) {
                     throw fail(e.what());
                 }
+                if (m_nativeHost && m_nativeHost->hasGlobal(name)) {
+                    m_stack.push(m_nativeHost->getGlobal(name));
+                    advanceIP();
+                    break;
+                }
                 throw fail("[VM]: Undefined variable '" + name + "'");
             }
             case OpCode::GLOBAL_SET: {
@@ -1089,6 +1094,11 @@ void VM::run() {
                 }
 
                 if (!owner) {
+                    if (m_nativeHost && m_nativeHost->hasGlobal(name)) {
+                        m_nativeHost->setGlobal(name, m_stack.pop(), false);
+                        advanceIP();
+                        break;
+                    }
                     throw fail("[VM]: Undefined variable '" + name + "'");
                 }
 
@@ -1098,6 +1108,11 @@ void VM::run() {
 
                 auto target = m_moduleGlobals[*owner].find(name);
                 if (target == m_moduleGlobals[*owner].end()) {
+                    if (m_nativeHost && m_nativeHost->hasGlobal(name)) {
+                        m_nativeHost->setGlobal(name, m_stack.pop(), false);
+                        advanceIP();
+                        break;
+                    }
                     throw fail("[VM]: Undefined variable '" + name + "'");
                 }
 

@@ -2334,6 +2334,31 @@ end
     }
 }
 
+void vmRuntimeHandlesHostGlobalsAndLimits() {
+    EzEngine engine;
+    const auto program = engine.compile("0 var counter\nword inc 1\n    @counter + ! counter\n    @counter\nend\nword spin 0\n    while 1 do\n    end\nend\n", "vm_glob.ez");
+
+    auto runtime = engine.createRuntime(program, EzRuntimeLimits{}, EzHostIo{}, EzExecutionBackend::VM);
+    runtime.initialize();
+    require(std::get<int>(runtime.getGlobal("counter")) == 0, "VM runtime should expose script-defined global");
+
+    runtime.setGlobal("counter", StackValue{10});
+    const auto v1 = runtime.callWord("inc", {StackValue{5}});
+    require(v1.size() == 1 && std::get<int>(v1[0]) == 15, "VM runtime should use updated global");
+    require(std::get<int>(runtime.getGlobal("counter")) == 15, "VM runtime should sync mutated global back to host");
+
+    runtime.setGlobal("counter", StackValue{100});
+    const auto v2 = runtime.callWord("inc", {StackValue{2}});
+    require(v2.size() == 1 && std::get<int>(v2[0]) == 102, "VM runtime should observe host global update between calls");
+
+    auto limited = engine.createRuntime(program, EzRuntimeLimits{.instructionBudget = 50}, EzHostIo{}, EzExecutionBackend::VM);
+    limited.initialize();
+    const auto boom = limited.pcallWord("spin");
+    require(!boom.ok, "VM runtime should enforce instruction budget");
+    require(boom.error.has_value() && boom.error->message.find("Instruction budget exceeded") != std::string::npos,
+            "VM runtime budget error should match");
+}
+
 void vmRuntimeSupportsModulesAndRepeatedCalls() {
     const std::unordered_map<std::string, std::string> sources = {
         {"left.ez", "export { value, bump }\n"
@@ -2420,6 +2445,7 @@ int main() {
         {"vmRuntimeSupportsInitializeAndCalls", vmRuntimeSupportsInitializeAndCalls},
         {"vmRuntimeReportsErrorsLikeInterpreter", vmRuntimeReportsErrorsLikeInterpreter},
         {"vmRuntimeSupportsModulesAndRepeatedCalls", vmRuntimeSupportsModulesAndRepeatedCalls},
+        {"vmRuntimeHandlesHostGlobalsAndLimits", vmRuntimeHandlesHostGlobalsAndLimits},
         {"pcallWordCarriesLocationAndSnippet", pcallWordCarriesLocationAndSnippet},
         {"pcallInitializeIsIdempotent", pcallInitializeIsIdempotent},
         {"aWordDefinedInACallIsLexicalAndDisappearsWithIt", aWordDefinedInACallIsLexicalAndDisappearsWithIt},

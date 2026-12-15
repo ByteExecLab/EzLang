@@ -337,26 +337,7 @@ void EzRuntime::syncGlobalsToVm() {
         }
     }
 
-    // Make host-injected globals visible in root module (VM resolves from root).
-    const std::string root = m_program.moduleName;
-    const auto names2 = m_vm->modules();
-    for (std::size_t i = 0; i < names2.size(); ++i) {
-        if (names2[i] != root) continue;
-        auto& globals = m_vm->moduleGlobals(i);
-        if (m_globalEnv && m_globalEnv->table) {
-            for (const auto& [key, value] : m_globalEnv->table->entries) {
-                if (const auto* name = std::get_if<std::string>(&key.value)) {
-                    if (value) {
-                        globals[*name] = *value;
-                        if (m_globalEnv->constNames.contains(*name)) {
-                            m_vm->moduleConstNames(i).insert(*name);
-                        }
-                    }
-                }
-            }
-        }
-        break;
-    }
+    // Host globals are read via interpreter fallback in VM GLOBAL_GET/SET.
 }
 
 void EzRuntime::syncGlobalsFromVm() {
