@@ -15,6 +15,8 @@ The first release of the embeddable EzLang engine.
 - `true` and `false` are the integers `1` and `0`, including in arithmetic.
 - First-class quoted blocks: `quote ... end` creates a block value and `call`
   executes it; `array-map` maps an array with a block callback.
+- Managed arenas and checked pointers: `arena-new`, `alloc`, `ptr-add`, `load`,
+  `store`, `free` and `arena-free`; stale and out-of-bounds handles are refused.
 
 ### Embedding
 
@@ -31,7 +33,7 @@ The first release of the embeddable EzLang engine.
 ### VM
 
 - The bytecode VM agrees with the interpreter on every script the test suite
-  runs: **59/59 scripts, 0 recorded gaps**.
+  runs: **60/60 scripts, 0 recorded gaps**.
 - Runtime limits are enforced on the VM as well as the interpreter, including
   quoted-block calls and quote allocation.
 - Nested words, module environments, blocks-as-frames, tables, natives, quoted

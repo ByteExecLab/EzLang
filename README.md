@@ -165,6 +165,8 @@ print                   ; 2
 | `nil` | `nil`, `none` | |
 | tables | `[ ... ]`, `{ ... }` | Arrays and structs share one runtime type |
 | block | `quote ... end` | First-class code block (`EzBlockPtr` in C++); run it with `call` |
+| arena | `arena-new` | Managed heap handle (`EzArenaPtr` in C++); allocate cells with `alloc` |
+| ptr | `alloc`, `ptr-add` | Bounds- and lifetime-checked handle (`EzPointerPtr` in C++); `nil` is null |
 | userdata | host only | Opaque C++ values passed by the host |
 
 Host code may also pass a real `bool` value through the C++ API.
@@ -173,12 +175,13 @@ Host code may also pass a real `bool` value through the C++ API.
 raw text. Comments in the examples show the value produced rather than the exact
 byte stream.
 
-**Tables and blocks are reference values.** `dup`, `let`, `set`, `@name`, and
-passing a value to a word copy the *reference*, not the table or block. Every
-copy of a table points at the same data, so a write through one is visible
+**Tables, blocks, arenas, and pointers are reference values.** `dup`, `let`,
+`set`, `@name`, and passing a value to a word copy the *handle*, not the object.
+Every copy of a table points at the same data, so a write through one is visible
 through the others; use `table-copy` when you want independent entries. A block
 is a shared handle to its compiled body and defining module, not a closure over
-the caller's locals.
+the caller's locals. Copies of a pointer refer to the same cell, and copies of
+an arena refer to the same heap.
 
 ```ezlang
 [ 1 2 ]
@@ -276,6 +279,42 @@ caller's locals, and `return` ends only the block:
 quote 2 * end let twice
 3 twice call print      ; 6
 ```
+
+### Managed memory
+
+EzLang also has a small managed heap. An `arena` owns cells; an `alloc` returns
+a `ptr` handle into that arena. Pointers are not numbers: they cannot be forged
+from an integer, they stay inside the allocation that created them, and using
+one after `free` or `arena-free` is refused instead of reading recycled memory.
+Freed ranges can be reused, but old pointers never become valid again. Arena
+cells hold scalar values and pointers (not owning tables or arenas), avoiding
+script-created ownership cycles.
+
+| Word | Stack effect | Notes |
+| --- | --- | --- |
+| `arena-new` | `( -- arena )` | Creates a heap; spends one allocation unit |
+| `alloc` | `( arena size -- ptr )` | `size` cells, initialised to `nil`; spends `size` units |
+| `ptr-add` | `( ptr offset -- ptr )` | Returns another handle in the same allocation; refuses out-of-bounds offsets |
+| `store` | `( ptr value -- ptr )` | Writes a scalar or pointer cell and leaves the pointer for chaining |
+| `load` | `( ptr -- value )` | Reads a cell through a live pointer |
+| `free` | `( ptr -- )` | Invalidates that allocation; every handle into it becomes stale |
+| `arena-free` | `( arena -- )` | Invalidates the heap and every pointer into it |
+| `is-pointer` / `is-arena` | `( value -- bool )` | Type predicates; `nil` is the null pointer, so `?` tests for it |
+
+```ezlang
+arena-new let a
+a 3 alloc let p
+p 10 store drop
+p 1 ptr-add 20 store drop
+
+p load print              ; 10
+p 1 ptr-add load print    ; 20
+p is-pointer print        ; 1
+```
+
+Predicate names do not end in `?` because `?` is the tokenizer's own
+zero-check token. Keep the arena reachable while its pointers are used: when
+the last arena handle goes away, its pointers dangle.
 
 ### Tables, arrays, and structs
 
@@ -604,6 +643,8 @@ runtime.callWord("greet", { StackValue{"world"}});
 | `EzHostIo` | Host output/input sink; empty by default, so the engine writes nothing |
 | `EzEnvironment` | Table-backed host and per-module environments, isolated per runtime by default |
 | `EzBlock` / `EzBlockPtr` | A quoted block: compiled body plus the module that defined it |
+| `EzArena` / `EzArenaPtr` | A managed heap of pointer-addressable cells |
+| `EzPointer` / `EzPointerPtr` | A checked handle into one arena allocation |
 | `EzRuntimeLimits` | Instruction, call-depth, stack, table, string, allocation, and cancellation limits |
 | `EzCallResult` | Protected-call result with `ok`, `values`, and an optional error |
 
@@ -627,9 +668,9 @@ runtime.callWord("greet", { StackValue{"world"}});
 | `instructionBudget` | Runaway execution |
 | `maxCallDepth` | Runaway recursion, including `call` on quoted blocks |
 | `maxStackDepth` | Value-stack growth |
-| `maxTableEntries` | Any single array or table |
+| `maxTableEntries` | Any single array/table and each arena's total allocated cells |
 | `maxStringBytes` | Any single string |
-| `maxAllocationBudget` | Aggregate runtime-created table entries, concatenated string bytes, and quoted blocks per call cycle |
+| `maxAllocationBudget` | Aggregate runtime-created table entries, concatenated string bytes, quoted blocks, arenas, and arena cells per call cycle |
 | `cancelRequested` | Cooperative host cancellation |
 
 The same limits apply on the one-shot VM path: `EzEngine::runVm(...)` accepts
@@ -639,7 +680,8 @@ produces a normal runtime error through `pcallInitialize(...)`,
 `pcallWord(...)`, or `runVm(...)`, so runaway scripts reach a deterministic
 failure instead of growing without bound. A `quote` charges one allocation unit
 when it is evaluated, and each `call` takes one `maxCallDepth` slot in both
-engines; a block's body instructions are charged normally.
+engines; a block's body instructions are charged normally. `arena-new` charges
+one unit and each cell from `alloc` charges one more.
 
 ### Global and module environments
 
@@ -743,7 +785,7 @@ ctest --test-dir build --output-on-failure
 | `ezlang_runtime_tests` | `EzRuntime`: protected calls, root-module context, defining-module state, imports, state hygiene, and every runtime limit on both engines |
 | `ezlang_host_io_tests` | The host boundary: silence without a sink, `EzHostIo` output and input, CLI parsing and exit codes |
 | `ezlang_error_tests` | The error contract: every phase as one `EzError`, through throwing and protected entry points, including VM and host-function failures |
-| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **59/59 agree, 0 known gaps** |
+| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **60/60 agree, 0 known gaps** |
 | `ezlang_embed_*` | The runnable examples, which double as smoke tests |
 
 Language-level tests are `.ez` scripts in `tests/` compared against their `.out`

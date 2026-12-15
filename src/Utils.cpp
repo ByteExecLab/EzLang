@@ -58,6 +58,18 @@ std::string Utils::toDisplayString(const StackValue& value, const bool quoteStri
             // A quote is an opaque callable value, not a listing of its body:
             // the same text comes from both engines.
             return "<block>";
+        } else if constexpr (std::is_same_v<T, EzArenaPtr>) {
+            if (!v) {
+                return "<arena:null>";
+            }
+            return "<arena>";
+        } else if constexpr (std::is_same_v<T, EzPointerPtr>) {
+            if (!v) {
+                return "<ptr:null>";
+            }
+            // No addresses: a pointer is a checked handle, and its text must
+            // stay identical between runs and between engines.
+            return "<ptr>";
         } else {
             return "<unknown>";
         }
@@ -96,6 +108,10 @@ std::string Utils::traceText(const std::vector<StackValue>& values) {
                 return "userdata";
             } else if constexpr (std::is_same_v<T, EzBlockPtr>) {
                 return "block";
+            } else if constexpr (std::is_same_v<T, EzArenaPtr>) {
+                return "arena";
+            } else if constexpr (std::is_same_v<T, EzPointerPtr>) {
+                return "ptr";
             } else {
                 return "unknown";
             }

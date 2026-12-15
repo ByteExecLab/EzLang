@@ -71,10 +71,10 @@ the core.
 | Language model | Stack-based, postfix, word-oriented |
 | Reference engine | Interpreter |
 | Second engine | Bytecode VM |
-| Interpreter/VM parity | 59/59 scripts, 327/327 checks, 0 known gaps |
+| Interpreter/VM parity | 60/60 scripts, 383/383 checks, 0 known gaps |
 | Host boundary | `EzEngine` → `EzCompiledProgram` → `EzRuntime` |
 | Core I/O | None; the host installs `EzHostIo` and native words |
-| Runtime limits | Instructions, call depth, stack, tables, strings, allocation, cancellation |
+| Runtime limits | Instructions, call depth, stack, tables, strings, arena cells, allocation, cancellation |
 | License | MIT |
 
 ---

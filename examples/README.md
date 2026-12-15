@@ -1,6 +1,6 @@
 # Embedding examples
 
-Each example is a standalone C++20 program linking `ezlang_core`. They are built by default when `EZLANG_BUILD_EXAMPLES=ON`.
+The C++ examples are standalone C++20 programs linking `ezlang_core`; they are built by default when `EZLANG_BUILD_EXAMPLES=ON`. The `.ez` files are standalone language examples runnable with the CLI.
 
 | Example | Demonstrates |
 | --- | --- |
@@ -8,6 +8,9 @@ Each example is a standalone C++20 program linking `ezlang_core`. They are built
 | [`embed_modules.cpp`](embed_modules.cpp) | In-memory module resolution, include-once identity, exports/imports, module-qualified calls, and module-state inspection. |
 | [`embed_sandbox.cpp`](embed_sandbox.cpp) | Protected startup/calls, structured errors, instruction budgets, cancellation hooks, and per-call budget resets. |
 | [`embed_values.cpp`](embed_values.cpp) | Returning script tables to C++, passing typed userdata into script, and calling host functions with mixed values. |
+| [`memory_record.ez`](memory_record.ez) | Store and update a fixed-layout game entity (`x`, `y`, `health`) in an arena. |
+| [`memory_linked_list.ez`](memory_linked_list.ez) | Link arena-allocated nodes with pointers and traverse until `nil`. |
+| [`memory_reuse.ez`](memory_reuse.ez) | Free an allocation, reuse its range, and keep old pointers invalid. |
 
 Build and run from the repository root:
 
@@ -18,6 +21,10 @@ ctest --test-dir build -C Release --output-on-failure
 ```
 
 For single-configuration generators, omit `--config Release` and `-C Release`.
+
+The `.ez` memory examples are standalone scripts, not CMake targets. Run one with
+`build/ezlang examples/memory_record.ez`; add `--vm` before the path to run it on
+the bytecode VM. The `.out` file beside each script shows expected output.
 
 Executables use the `ezlang_` prefix, for example `ezlang_embed_basic` and `ezlang_embed_modules`. On multi-configuration generators they are in the configuration-specific build directory.
 

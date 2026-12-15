@@ -1020,6 +1020,124 @@ namespace {
     }
 
     /**
+     * Managed memory is native to both engines.
+     *
+     * The VM runs the same native words against its host interpreter, so an
+     * arena, a pointer and every load/store must behave identically. Offsets
+     * are bounds checked, and no pointer ever exposes a numeric address.
+     */
+    void bothEnginesUseManagedMemory() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"arena cells keep values like a tiny buffer",
+             "arena-new let a\n"
+             "a 3 alloc let p\n"
+             "p 10 store drop\n"
+             "p 1 ptr-add 20 store drop\n"
+             "p 2 ptr-add 30 store drop\n"
+             "p 2 ptr-add load print\n"
+             "p load print\n"
+             "p 1 ptr-add load print\n",
+             "30\n10\n20\n"},
+            {"a pointer can be kept in a table",
+             "arena-new let a\n"
+             "a 2 alloc let p\n"
+             "p 42 store drop\n"
+             "[ p ] 0 array-get load print\n",
+             "42\n"},
+            {"nil is the null pointer",
+             "nil is-pointer print\n"
+             "arena-new let a\n"
+             "a is-arena print\n"
+             "a 1 alloc is-pointer print\n",
+             "0\n1\n1\n"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(interpreted.ok, testCase.name + ": the interpreter should run this: " +
+                                      interpreted.phase + " " + interpreted.message);
+            check(vm.ok, testCase.name + ": the VM should run this: " + vm.phase + " " + vm.message);
+            check(interpreted.output == testCase.expected,
+                  testCase.name + ": the interpreter's output should be '" + testCase.expected +
+                      "', was '" + interpreted.output + "'");
+            check(vm.output == testCase.expected,
+                  testCase.name + ": the VM's output should be '" + testCase.expected +
+                      "', was '" + vm.output + "'");
+        }
+    }
+
+    /**
+     * Bounds and lifetime failures are reported in the same words by both
+     * engines. A stale pointer must fail on use rather than read recycled
+     * memory, which is the whole point of a managed handle.
+     */
+    void bothEnginesRefuseTheSameMemoryMistakes() {
+        struct Case {
+            std::string name;
+            std::string source;
+            std::string expected;
+        };
+
+        const std::vector<Case> cases = {
+            {"load through a freed pointer",
+             "arena-new let a a 1 alloc let p p free p load\n",
+             "[ERROR]: load: dangling pointer"},
+            {"load after the arena is freed",
+             "arena-new let a a 1 alloc let p a arena-free p load\n",
+             "[ERROR]: load: dangling pointer"},
+            {"an offset past the allocation",
+             "arena-new let a a 2 alloc let p p 2 ptr-add\n",
+             "[ERROR]: ptr-add: out of bounds"},
+            {"a negative offset before the allocation",
+             "arena-new let a a 2 alloc let p p -1 ptr-add\n",
+             "[ERROR]: ptr-add: out of bounds"},
+            {"free twice",
+             "arena-new let a a 1 alloc let p p free p free\n",
+             "[ERROR]: free: dangling pointer"},
+            {"reusing freed cells does not revive old pointers",
+             "arena-new let a a 1 alloc let p p free a 1 alloc let q q 9 store drop p load\n",
+             "[ERROR]: load: dangling pointer"},
+            {"store into a stale pointer",
+             "arena-new let a a 1 alloc let p p free p 7 store\n",
+             "[ERROR]: store: dangling pointer"},
+            {"allocate from a freed arena",
+             "arena-new let a a arena-free a 1 alloc\n",
+             "[ERROR]: alloc: arena is freed"},
+            {"allocate with a non-positive size",
+             "arena-new let a a 0 alloc\n",
+             "[ERROR]: alloc: size must be positive"},
+            {"load a number",
+             "7 load\n",
+             "[ERROR]: load: expected pointer"},
+            {"reject an owning table in arena storage",
+             "arena-new let a a 1 alloc let p p [ 1 ] store\n",
+             "[ERROR]: store: expected scalar or pointer value"},
+        };
+
+        for (const auto& testCase : cases) {
+            const Outcome interpreted = runSource(testCase.source, testCase.name + ".ez", false);
+            const Outcome vm = runSource(testCase.source, testCase.name + ".ez", true);
+
+            check(!interpreted.ok, testCase.name + ": the interpreter should refuse this");
+            check(!vm.ok, testCase.name + ": the VM should refuse this too");
+            check(interpreted.message == testCase.expected,
+                  testCase.name + ": the interpreter's message should be '" + testCase.expected +
+                      "', was '" + interpreted.message + "'");
+            check(vm.message == testCase.expected,
+                  testCase.name + ": the VM's message should be '" + testCase.expected +
+                      "', was '" + vm.message + "'");
+        }
+    }
+
+    /**
      * A gap is recorded for the right reason.
      *
      * A script listed as a compile gap must fail on the VM at compile time: if
@@ -1068,6 +1186,8 @@ int main() {
     bothEnginesScopeBlocksTheSameWay();
     bothEnginesCallTheSameBlocks();
     bothEnginesRefuseTheSameBlockCalls();
+    bothEnginesUseManagedMemory();
+    bothEnginesRefuseTheSameMemoryMistakes();
     everyRecordedGapStillFailsTheWayItIsRecorded();
 
     std::cout << (failures == 0 ? "  ok   " : "  FAIL ") << (checks - failures) << "/" << checks

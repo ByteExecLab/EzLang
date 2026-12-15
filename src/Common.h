@@ -16,12 +16,16 @@
 struct EzTable;
 struct EzUserData;
 struct EzBlock;
+struct EzArena;
+struct EzPointer;
 struct EzEnvironment;
 
 using EzTablePtr = std::shared_ptr<EzTable>;
 using EzUserDataPtr = std::shared_ptr<EzUserData>;
-using EzEnvironmentPtr = std::shared_ptr<EzEnvironment>;
 using EzBlockPtr = std::shared_ptr<EzBlock>;
+using EzArenaPtr = std::shared_ptr<EzArena>;
+using EzPointerPtr = std::shared_ptr<EzPointer>;
+using EzEnvironmentPtr = std::shared_ptr<EzEnvironment>;
 
 using StackValue = std::variant<
     std::monostate,
@@ -31,7 +35,9 @@ using StackValue = std::variant<
     bool,
     EzTablePtr,
     EzUserDataPtr,
-    EzBlockPtr
+    EzBlockPtr,
+    EzArenaPtr,
+    EzPointerPtr
 >;
 
 struct EzTableKey {
@@ -162,5 +168,10 @@ inline size_t EzTable::arrayEntryCount() const {
 
     return count;
 }
+
+// StackValue is complete now. EzMemory.h defines the arena and pointer structs
+// that the variant above names, plus the shared validation helpers used by the
+// native words on both execution paths.
+#include "EzMemory.h"
 
 #endif //COMMON_H

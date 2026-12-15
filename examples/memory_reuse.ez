@@ -1,0 +1,14 @@
+; Free an allocation, then allocate another record in the same arena.
+arena-new let heap
+heap 2 alloc let retired
+retired 7 store drop
+retired free
+
+heap 2 alloc let current
+current 99 store drop
+current load print
+
+; `retired load` would fail with a dangling-pointer error. Reusing the
+; range never makes the old pointer valid again.
+current free
+heap arena-free

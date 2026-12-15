@@ -1,0 +1,23 @@
+; A fixed-layout game entity: [x, y, health].
+arena-new let world
+world 3 alloc let player
+
+player 0 ptr-add 120 store drop  ; x
+player 1 ptr-add 45 store drop   ; y
+player 2 ptr-add 100 store drop  ; health
+
+word damage 2
+    ; Stack inputs: entity pointer, damage amount.
+    over 2 ptr-add load
+    swap -
+    swap 2 ptr-add
+    swap store drop
+end
+
+player 15 damage
+player load print
+player 1 ptr-add load print
+player 2 ptr-add load print
+
+player free
+world arena-free

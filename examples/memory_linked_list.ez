@@ -1,0 +1,25 @@
+; Three nodes, each laid out as [value, next-pointer].
+arena-new let heap
+heap 2 alloc let first
+heap 2 alloc let second
+heap 2 alloc let third
+
+first 10 store drop
+first 1 ptr-add second store drop
+second 20 store drop
+second 1 ptr-add third store drop
+third 30 store drop
+third 1 ptr-add nil store drop
+
+; Follow next pointers until the null (nil) terminator.
+word print-list 1
+    let current
+    current ? not while
+        current load print
+        current 1 ptr-add load set current
+    do
+    end
+end
+
+first print-list
+heap arena-free

@@ -141,7 +141,9 @@ bool VM::isTruly(const StackValue& value) {
     if (std::holds_alternative<std::string>(value)) {
         return !std::get<std::string>(value).empty();
     }
-    return true; // a table or user data is always true
+    // A table, block, arena, pointer or userdata value is truthy; nil is the
+    // null pointer and stays false in both engines.
+    return true;
 }
 
 void VM::advanceIP() {

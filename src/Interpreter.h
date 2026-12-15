@@ -1695,6 +1695,15 @@ private:
     void registerCollectionWords();
 
     /**
+     * @brief Registers the managed arena and pointer words.
+     *
+     * `arena-new`, `alloc`, `free`, `load`, `store` and `ptr-add` are natives
+     * so the interpreter and the VM share one implementation and one set of
+     * lifetime and bounds checks.
+     */
+    void registerMemoryWords();
+
+    /**
      * @brief Computes the length of an array on the stack and pushes the result.
      *
      * The `executeArrayLen` function is responsible for calculating the size of an array

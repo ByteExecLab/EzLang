@@ -946,6 +946,74 @@ end
                 "call depth must be restored after a failed block call");
     }
 
+    void managedMemoryValuesKeepTheirLifetimeAcrossHostCalls() {
+        EzEngine engine;
+        const auto program = engine.compile(R"(
+word makeCell 0
+    arena-new let a
+    a 1 alloc let p
+    p 42 store drop
+    a p
+end
+word cellValue 1
+    load
+end
+word freeArena 1
+    arena-free
+end
+)", "managed_memory_lifetime.ez");
+
+        EzRuntime runtime = engine.createRuntime(program, limitsWith());
+        requireOk(runtime.pcallInitialize(), "managed memory initialize");
+
+        const auto made = runtime.pcallWord("makeCell");
+        requireOk(made, "makeCell");
+        require(made.values.size() == 2, "makeCell should return the arena and its pointer");
+        require(std::holds_alternative<EzArenaPtr>(made.values.at(0)),
+                "first result should be an arena");
+        require(std::holds_alternative<EzPointerPtr>(made.values.at(1)),
+                "second result should be a pointer");
+
+        const auto value = runtime.pcallWord("cellValue", {made.values.at(1)});
+        requireOk(value, "load through a host-held pointer");
+        require(requireInt(value.values.at(0), "loaded cell") == 42,
+                "the cell should still hold what the script stored");
+
+        requireOk(runtime.pcallWord("freeArena", {made.values.at(0)}), "free the arena");
+        requireError(runtime.pcallWord("cellValue", {made.values.at(1)}),
+                     "dangling pointer", "load after the host freed the arena");
+    }
+
+    void arenaAllocationsConsumeTheAllocationBudget() {
+        EzEngine engine;
+        const auto program = engine.compile("word make 0 arena-new let a a 3 alloc end",
+                                           "arena_allocation.ez");
+
+        EzRuntime tight = engine.createRuntime(program, EzRuntimeLimits{
+            .instructionBudget = 1000,
+            .maxCallDepth = 32,
+            .cancelRequested = {},
+            .maxStackDepth = 64,
+            .maxTableEntries = 64,
+            .maxStringBytes = 1024,
+            .maxAllocationBudget = 3
+        });
+        requireOk(tight.pcallInitialize(), "arena budget initialize");
+        requireError(tight.pcallWord("make"), "alloc: allocation budget exceeded",
+                     "an arena and three cells under a three-unit budget");
+
+        tight.setRuntimeLimits(EzRuntimeLimits{
+            .instructionBudget = 1000,
+            .maxCallDepth = 32,
+            .cancelRequested = {},
+            .maxStackDepth = 64,
+            .maxTableEntries = 64,
+            .maxStringBytes = 1024,
+            .maxAllocationBudget = 4
+        });
+        requireOk(tight.pcallWord("make"), "an arena and three cells under a four-unit budget");
+    }
+
     void quoteConsumesItsOwnAllocationUnit() {
         EzEngine engine;
         const auto program = engine.compile(R"(
@@ -1123,6 +1191,10 @@ end
 word blowLiteral 0
     [ 1 2 3 4 5 ]
 end
+word blowArena 0
+    arena-new let a
+    a 5 alloc
+end
 )", "limits_table.ez");
 
         EzRuntime runtime = engine.createRuntime(program, EzRuntimeLimits{
@@ -1137,6 +1209,7 @@ end
 
         requireError(runtime.pcallWord("blowTable"), "table entry limit exceeded", "blowTable");
         requireError(runtime.pcallWord("blowLiteral"), "table entry limit exceeded", "blowLiteral");
+        requireError(runtime.pcallWord("blowArena"), "table entry limit exceeded", "blowArena");
     }
 
     void stringSizeLimitIsEnforced() {
@@ -1387,6 +1460,11 @@ blowStack
 )", "vm_limits_table_native.ez");
         requireVmLimitFailure(engine, native, EzRuntimeLimits{.maxTableEntries = 4},
                               "table entry limit exceeded", "VM array-push");
+
+        const auto arena = engine.compile("arena-new let a a 5 alloc",
+                                          "vm_limits_arena_cells.ez");
+        requireVmLimitFailure(engine, arena, EzRuntimeLimits{.maxTableEntries = 4},
+                              "table entry limit exceeded", "VM arena cell limit");
     }
 
     void vmHonoursStringSizeLimit() {
@@ -1427,6 +1505,14 @@ blowStack
         requireVmLimitFailure(engine, quote, EzRuntimeLimits{.maxAllocationBudget = 0},
                               "quote: allocation budget exceeded", "VM quote literal");
         engine.runVm(quote, EzRuntimeLimits{.maxAllocationBudget = 1});
+
+        // Arenas are values too. One unit creates the arena and each cell costs
+        // one more, on the interpreter path and through the VM's native calls.
+        const auto arena = engine.compile("arena-new let a a 3 alloc",
+                                          "vm_limits_allocation_arena.ez");
+        requireVmLimitFailure(engine, arena, EzRuntimeLimits{.maxAllocationBudget = 3},
+                              "alloc: allocation budget exceeded", "VM arena allocation");
+        engine.runVm(arena, EzRuntimeLimits{.maxAllocationBudget = 4});
     }
 
     void vmHonoursCancellation() {
@@ -2194,6 +2280,8 @@ int main() {
         {"failedCallLeavesRuntimeUsable", failedCallLeavesRuntimeUsable},
         {"callDepthIsRestoredAfterFailure", callDepthIsRestoredAfterFailure},
         {"blockCallConsumesDepthAndRestoresItAfterFailure", blockCallConsumesDepthAndRestoresItAfterFailure},
+        {"managedMemoryValuesKeepTheirLifetimeAcrossHostCalls", managedMemoryValuesKeepTheirLifetimeAcrossHostCalls},
+        {"arenaAllocationsConsumeTheAllocationBudget", arenaAllocationsConsumeTheAllocationBudget},
         {"quoteConsumesItsOwnAllocationUnit", quoteConsumesItsOwnAllocationUnit},
         {"returnEndsOnlyTheBlock", returnEndsOnlyTheBlock},
         {"instructionBudgetStopsLoops", instructionBudgetStopsLoops},

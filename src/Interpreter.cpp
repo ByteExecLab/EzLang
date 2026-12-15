@@ -272,6 +272,7 @@ Interpreter::Interpreter(std::vector<Token> tokens,
     };
 
     registerCollectionWords();
+    registerMemoryWords();
 }
 
 void Interpreter::registerCollectionWords() {
@@ -555,6 +556,164 @@ void Interpreter::registerCollectionWords() {
         const EzTableKey key = requireKey(keyV, "[ERROR]: table-del");
         table.entries.erase(key);
         st.push(tableV);
+        return ControlSignal::None;
+    });
+}
+
+void Interpreter::registerMemoryWords() {
+    // ( -- arena )
+    registerNativeWord("arena-new", 0, [](Interpreter& I) -> ControlSignal {
+        I.chargeAllocation(1, "arena-new");
+        I.stack().push(StackValue{std::make_shared<EzArena>()});
+        return ControlSignal::None;
+    });
+
+    // ( arena -- )
+    registerNativeWord("arena-free", 1, [](Interpreter& I) -> ControlSignal {
+        StackValue arenaV = I.stack().pop();
+        const auto arena = EzMemory::requireLiveArena(arenaV, "arena-free");
+        arena->live = false;
+        std::vector<EzAllocation>().swap(arena->allocations);
+        std::vector<StackValue>().swap(arena->cells);
+        return ControlSignal::None;
+    });
+
+    // ( arena size -- ptr )
+    registerNativeWord("alloc", 2, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue sizeV = st.pop();
+        StackValue arenaV = st.pop();
+
+        const auto arena = EzMemory::requireLiveArena(arenaV, "alloc");
+        if (!std::holds_alternative<int>(sizeV)) {
+            throw std::runtime_error("[ERROR]: alloc: expected int size");
+        }
+        const int size = std::get<int>(sizeV);
+        if (size <= 0) {
+            throw std::runtime_error("[ERROR]: alloc: size must be positive");
+        }
+
+        const auto count = static_cast<size_t>(size);
+        I.chargeAllocation(count, "alloc");
+
+        const std::size_t id = arena->nextAllocationId++;
+        auto reusable = std::find_if(arena->allocations.begin(), arena->allocations.end(),
+                                     [count](const EzAllocation& allocation) {
+                                         return !allocation.live && allocation.length >= count;
+                                     });
+        std::size_t start = 0;
+        if (reusable != arena->allocations.end()) {
+            // Reusing a dead range gets a fresh id. Pointers that refer to the
+            // old allocation therefore remain stale even at the same address.
+            start = reusable->start;
+            *reusable = EzAllocation{
+                .id = id,
+                .start = start,
+                .length = count,
+                .live = true
+            };
+        } else {
+            I.ensureTableCapacity(arena->cells.size(), count, "alloc");
+            start = arena->cells.size();
+            arena->cells.resize(start + count);
+            arena->allocations.push_back(EzAllocation{
+                .id = id,
+                .start = start,
+                .length = count,
+                .live = true
+            });
+        }
+
+        st.push(StackValue{std::make_shared<EzPointer>(EzPointer{
+            .arena = arena,
+            .allocationId = id,
+            .index = start
+        })});
+        return ControlSignal::None;
+    });
+
+    // ( ptr -- )
+    registerNativeWord("free", 1, [](Interpreter& I) -> ControlSignal {
+        StackValue pointerV = I.stack().pop();
+        const auto live = EzMemory::requireLivePointer(pointerV, "free");
+        live.allocation->live = false;
+        for (std::size_t i = live.allocation->start;
+             i < live.allocation->start + live.allocation->length; ++i) {
+            live.arena->cells[i] = StackValue{};
+        }
+        return ControlSignal::None;
+    });
+
+    // ( ptr -- value )
+    registerNativeWord("load", 1, [](Interpreter& I) -> ControlSignal {
+        StackValue pointerV = I.stack().pop();
+        const auto live = EzMemory::requireLivePointer(pointerV, "load");
+        I.stack().push(live.arena->cells[live.index]);
+        return ControlSignal::None;
+    });
+
+    // ( ptr value -- ptr )
+    registerNativeWord("store", 2, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        StackValue valueV = st.pop();
+        StackValue pointerV = st.pop();
+        const auto live = EzMemory::requireLivePointer(pointerV, "store");
+
+        // Arena cells hold scalar values and pointer handles. Rejecting owning
+        // containers/arenas prevents scripts from creating reference cycles
+        // that would keep managed heaps alive after every external handle is
+        // dropped. Pointer handles are safe here because they hold arenas weakly.
+        const bool scalarOrPointer =
+            std::holds_alternative<std::monostate>(valueV) ||
+            std::holds_alternative<int>(valueV) ||
+            std::holds_alternative<double>(valueV) ||
+            std::holds_alternative<std::string>(valueV) ||
+            std::holds_alternative<bool>(valueV) ||
+            std::holds_alternative<EzPointerPtr>(valueV);
+        if (!scalarOrPointer) {
+            throw std::runtime_error("[ERROR]: store: expected scalar or pointer value");
+        }
+
+        live.arena->cells[live.index] = std::move(valueV);
+        st.push(std::move(pointerV));
+        return ControlSignal::None;
+    });
+
+    // ( ptr offset -- ptr )
+    registerNativeWord("ptr-add", 2, [](Interpreter& I) -> ControlSignal {
+        auto& st = I.stack();
+        const StackValue offsetV = st.pop();
+        StackValue pointerV = st.pop();
+        const auto live = EzMemory::requireLivePointer(pointerV, "ptr-add");
+
+        if (!std::holds_alternative<int>(offsetV)) {
+            throw std::runtime_error("[ERROR]: ptr-add: expected int offset");
+        }
+
+        const long long next = static_cast<long long>(live.index) +
+                               static_cast<long long>(std::get<int>(offsetV));
+        const long long begin = static_cast<long long>(live.allocation->start);
+        const long long end = begin + static_cast<long long>(live.allocation->length);
+        if (next < begin || next >= end) {
+            throw std::runtime_error("[ERROR]: ptr-add: out of bounds");
+        }
+
+        EzPointer pointer = *std::get<EzPointerPtr>(pointerV);
+        pointer.index = static_cast<std::size_t>(next);
+        st.push(StackValue{std::make_shared<EzPointer>(std::move(pointer))});
+        return ControlSignal::None;
+    });
+
+    // Type predicates: nil is the null pointer, so `?` is already a null test.
+    registerNativeWord("is-arena", 1, [](Interpreter& I) -> ControlSignal {
+        const StackValue value = I.stack().pop();
+        I.stack().push(std::holds_alternative<EzArenaPtr>(value) ? 1 : 0);
+        return ControlSignal::None;
+    });
+
+    registerNativeWord("is-pointer", 1, [](Interpreter& I) -> ControlSignal {
+        const StackValue value = I.stack().pop();
+        I.stack().push(std::holds_alternative<EzPointerPtr>(value) ? 1 : 0);
         return ControlSignal::None;
     });
 }
@@ -2252,6 +2411,12 @@ bool Interpreter::isTruly(const StackValue &value) {
 
     // A callable block is a value, and like a table it is always truthy.
     if (std::holds_alternative<EzBlockPtr>(value)) {
+        return true;
+    }
+
+    // An arena and a pointer handle are values, not zero. Null is `nil`.
+    if (std::holds_alternative<EzArenaPtr>(value) ||
+        std::holds_alternative<EzPointerPtr>(value)) {
         return true;
     }
 

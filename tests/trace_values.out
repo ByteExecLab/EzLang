@@ -21,3 +21,21 @@ Index     Type      Value
 -------------------------------------
 Top of stack is at index: 0
 
+
+[TRACE] Current Stack State:
+-------------------------------------
+Index     Type      Value
+-------------------------------------
+0         ptr       <ptr>
+-------------------------------------
+Top of stack is at index: 0
+
+
+[TRACE] Current Stack State:
+-------------------------------------
+Index     Type      Value
+-------------------------------------
+0         arena     <arena>
+-------------------------------------
+Top of stack is at index: 0
+

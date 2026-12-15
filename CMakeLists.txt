@@ -17,6 +17,7 @@ set(EZLANG_CORE_SOURCES
         src/EzHostIo.h
         src/Stack.cpp
         src/Stack.h
+        src/EzMemory.h
         src/Utils.cpp
         src/Utils.h
         # Front end

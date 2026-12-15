@@ -34,6 +34,8 @@ only when you need lower-level access that has not been promoted yet.
   - [`EzCompiledProgram`](#ezcompiledprogram)
   - [`StackValue`](#stackvalue)
   - [`EzTable`](#eztable)
+  - [`EzBlock`](#ezblock-ezblockptr)
+  - [`EzArena` and `EzPointer`](#ezarena-ezpointer-and-managed-memory)
   - [`EzUserData`](#ezuserdata)
   - [`EzEnvironment`](#ezenvironment)
 - [Errors](#errors)
@@ -105,7 +107,9 @@ using StackValue = std::variant<
     bool,
     EzTablePtr,
     EzUserDataPtr,
-    EzBlockPtr
+    EzBlockPtr,
+    EzArenaPtr,
+    EzPointerPtr
 >;
 ```
 
@@ -119,6 +123,8 @@ Current host-visible value kinds:
 - `EzTablePtr`: shared table value used for both arrays and structs
 - `EzUserDataPtr`: opaque host-owned userdata
 - `EzBlockPtr`: first-class quoted block (`quote ... end`), executed with `call`
+- `EzArenaPtr`: managed heap created by `arena-new`
+- `EzPointerPtr`: bounds- and lifetime-checked handle into an arena allocation
 
 Notes:
 
@@ -129,6 +135,9 @@ Notes:
   passes the handle, not a copy of its body
 - Evaluating a `quote` charges one allocation unit, and `call` takes one
   `maxCallDepth` slot, on both engines
+- Arenas and pointers are also shared handles. `arena-new` charges one unit and
+  each cell from `alloc` charges one more; a pointer holds its arena weakly, so
+  dropping the last arena handle makes its pointers dangle
 - A table value is a **reference**: `dup`, `let`, `set`, `@name`, `table-get` and a
   word argument all copy the `shared_ptr`, so script and host see the same table.
   Writing through one copy is visible through the others. `table-copy` makes a new
@@ -179,6 +188,59 @@ its type `block`. A block executes in its defining module, so words and globals
 resolve there, but it is not a closure: it cannot see the caller's locals, and
 `return` ends only the block. `codeIndex` is the compiled VM block-table entry;
 `-1` means an interpreter-created block.
+
+### `EzArena`, `EzPointer`, and managed memory
+
+Declared in [EzMemory.h](../src/EzMemory.h).
+
+```cpp
+struct EzAllocation {
+    std::size_t id = 0;
+    std::size_t start = 0;
+    std::size_t length = 0;
+    bool live = true;
+};
+
+struct EzArena {
+    std::vector<StackValue> cells;
+    std::vector<EzAllocation> allocations;
+    std::size_t nextAllocationId = 1;
+    bool live = true;
+};
+
+struct EzPointer {
+    std::weak_ptr<EzArena> arena;
+    std::size_t allocationId = 0;
+    std::size_t index = 0;
+};
+```
+
+These values are opaque to scripts: `print` shows `<arena>` or `<ptr>`, and
+`trace` names the types `arena` and `ptr`. No numeric address is exposed.
+`nil` is the null pointer; `?` therefore tests for null because it is false for
+`nil` and true for a pointer handle. `is-pointer` and `is-arena` are the type
+predicates (their names cannot end in `?`, which the tokenizer reserves).
+
+| Word | Stack effect | Meaning |
+| --- | --- | --- |
+| `arena-new` | `( -- arena )` | Creates a heap; spends one allocation unit |
+| `alloc` | `( arena size -- ptr )` | Appends `size` `nil` cells; spends `size` units |
+| `ptr-add` | `( ptr offset -- ptr )` | Returns a handle to another cell in the same allocation |
+| `store` | `( ptr value -- ptr )` | Writes a scalar or pointer through a live handle and leaves the pointer |
+| `load` | `( ptr -- value )` | Reads through a live handle |
+| `free` | `( ptr -- )` | Invalidates the whole allocation |
+| `arena-free` | `( arena -- )` | Invalidates the heap and every pointer into it |
+
+A pointer is valid only while its arena handle is alive, its allocation has not
+been freed, and its index is inside that allocation. Using a stale handle raises
+`[ERROR]: <word>: dangling pointer`; an offset outside the allocation raises
+`[ERROR]: ptr-add: out of bounds`. Freed allocation ids are never reused, so a
+later `alloc` cannot accidentally make an old pointer valid again. Freed ranges
+can be reused, but the new allocation receives a fresh id. Arena cells accept
+scalars and pointer handles, not tables or arena values, so script-created
+container cycles cannot keep an arena alive after its owning handle is dropped.
+`maxTableEntries` also caps each arena's backing cell capacity. Both engines run
+the same native implementations and report the same messages.
 
 ### `EzUserData`
 
@@ -646,9 +708,9 @@ Fields:
 - `maxCallDepth`: maximum nested user-word and quoted-block call depth
 - `cancelRequested`: optional host callback; return `true` to cancel execution
 - `maxStackDepth`: maximum number of values on the interpreter stack
-- `maxTableEntries`: maximum entries in any single array or table
+- `maxTableEntries`: maximum entries in any single array/table and total cells in one arena
 - `maxStringBytes`: maximum length of any single string value
-- `maxAllocationBudget`: aggregate runtime-created units per initialize/call cycle; table entries, concatenated string bytes and quoted blocks each cost units
+- `maxAllocationBudget`: aggregate runtime-created units per initialize/call cycle; table entries, concatenated string bytes, quoted blocks, arenas and arena cells each cost units
 
 Limits are applied before every `initialize()`, `callWord()`,
 `callWordInModule()` and their protected forms, and to each one-shot
@@ -1261,7 +1323,7 @@ Call frames:
 `EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm`
 compiles the same tokens to bytecode and runs them as a **one-shot** execution
 path; reusable runtimes are the interpreter path. Both engines agree on every
-script in the test suite — **59/59 scripts, 327/327 checks, 0 known gaps** — and
+script in the test suite — **60/60 scripts, 383/383 checks, 0 known gaps** — and
 `ezlang_parity_tests` fails when they diverge.
 
 The VM runs literals, arithmetic (including int-only `%`), `print`, the variable

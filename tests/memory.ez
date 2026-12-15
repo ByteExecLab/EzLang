@@ -1,0 +1,15 @@
+; Managed arena and checked pointers: buffer-like storage without raw addresses.
+arena-new let a
+
+a 3 alloc let p
+p 10 store drop
+p 1 ptr-add 20 store drop
+p 2 ptr-add 30 store drop
+
+p load print
+p 1 ptr-add load print
+p 2 ptr-add load print
+
+p is-pointer print
+a is-arena print
+nil ? print

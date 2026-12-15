@@ -5,3 +5,10 @@ drop drop drop drop drop drop
 ; A block is an opaque value: it prints as <block> and traces as type block.
 quote 1 end trace
 drop
+
+; Arenas and pointers are opaque handles too: no addresses leak into trace.
+arena-new let a
+a 1 alloc trace
+drop
+a trace
+drop
