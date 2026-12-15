@@ -1,6 +1,7 @@
 #ifndef COMMON_H
 #define COMMON_H
 
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -77,8 +78,13 @@ struct EzTableKeyHash {
     }
 };
 
+enum class EzTableKind : std::uint8_t { Generic, Array, Object };
+
 struct EzTable {
     std::unordered_map<EzTableKey, std::shared_ptr<StackValue>, EzTableKeyHash> entries;
+    // Arrays and structs share a table representation; the kind preserves their
+    // distinction when an empty value is serialized to JSON.
+    EzTableKind kind = EzTableKind::Generic;
 
     EzTable() = default;
     explicit EzTable(std::vector<StackValue> src);
@@ -164,7 +170,7 @@ struct EzEnvironment {
     EzEnvironmentPtr parent;
 };
 
-inline EzTable::EzTable(std::vector<StackValue> src) {
+inline EzTable::EzTable(std::vector<StackValue> src) : kind(EzTableKind::Array) {
     entries.reserve(src.size());
 
     for (size_t i = 0; i < src.size(); ++i) {

@@ -10,6 +10,7 @@
 #include <iomanip> // for std::setw, std::left
 
 #include "EzError.h"
+#include "Json.h"
 #include "Utils.h"
 #include "WhileSyntax.h"
 #include "EzBlock.h"
@@ -275,6 +276,7 @@ Interpreter::Interpreter(std::vector<Token> tokens,
 
     registerCollectionWords();
     registerMemoryWords();
+    registerJsonWords();
 }
 
 void Interpreter::registerCollectionWords() {
@@ -517,6 +519,7 @@ void Interpreter::registerCollectionWords() {
 
         auto copy = std::make_shared<EzTable>();
         copy->entries = table.entries;
+        copy->kind = table.kind;
         st.push(copy);
         return ControlSignal::None;
     });
@@ -716,6 +719,44 @@ void Interpreter::registerMemoryWords() {
     registerNativeWord("is-pointer", 1, [](Interpreter& I) -> ControlSignal {
         const StackValue value = I.stack().pop();
         I.stack().push(std::holds_alternative<EzPointerPtr>(value) ? 1 : 0);
+        return ControlSignal::None;
+    });
+}
+
+void Interpreter::registerJsonWords() {
+    auto makeBudget = [](Interpreter& interpreter) {
+        return EzJsonBudget{
+            .maxDepth = interpreter.m_maxJsonDepth,
+            .ensureTableCapacity = [&interpreter](const size_t current,
+                                                  const size_t additional,
+                                                  const std::string& operation) {
+                interpreter.ensureTableCapacity(current, additional, operation);
+            },
+            .ensureStringBytes = [&interpreter](const size_t bytes,
+                                                const std::string& operation) {
+                interpreter.ensureStringBytes(bytes, operation);
+            },
+            .chargeAllocation = [&interpreter](const size_t units,
+                                               const std::string& operation) {
+                interpreter.chargeAllocation(units, operation);
+            }
+        };
+    };
+
+    // ( json-text -- value )
+    registerNativeWord("json-parse", 1, [makeBudget](Interpreter& I) -> ControlSignal {
+        StackValue sourceValue = I.stack().pop();
+        if (!std::holds_alternative<std::string>(sourceValue)) {
+            throw std::runtime_error("[ERROR]: json-parse: expected string");
+        }
+        I.stack().push(EzJson::parse(std::get<std::string>(sourceValue), makeBudget(I)));
+        return ControlSignal::None;
+    });
+
+    // ( value -- json-text )
+    registerNativeWord("json-stringify", 1, [makeBudget](Interpreter& I) -> ControlSignal {
+        StackValue value = I.stack().pop();
+        I.stack().push(EzJson::stringify(value, makeBudget(I)));
         return ControlSignal::None;
     });
 }
@@ -1806,7 +1847,8 @@ void Interpreter::setRuntimeLimits(const size_t instructionBudget,
                                    const size_t maxStackDepth,
                                    const size_t maxTableEntries,
                                    const size_t maxStringBytes,
-                                   const size_t maxAllocationBudget) {
+                                   const size_t maxAllocationBudget,
+                                   const size_t maxJsonDepth) {
     m_instructionBudget = instructionBudget;
     m_maxCallDepth = maxCallDepth;
     m_cancelRequested = std::move(cancelRequested);
@@ -1814,6 +1856,7 @@ void Interpreter::setRuntimeLimits(const size_t instructionBudget,
     m_maxTableEntries = maxTableEntries;
     m_maxStringBytes = maxStringBytes;
     m_maxAllocationBudget = maxAllocationBudget;
+    m_maxJsonDepth = maxJsonDepth;
     m_stack.setMaxDepth(maxStackDepth);
 }
 
@@ -2248,6 +2291,7 @@ void Interpreter::executeStructEnd() {
     chargeAllocation(fieldCount, "struct literal");
 
     EzTable obj;
+    obj.kind = EzTableKind::Object;
 
     // We pop value then key, in reverse of push order.
     for (size_t i = 0; i < count / 2; ++i) {

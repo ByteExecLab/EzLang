@@ -16,6 +16,7 @@ lifetimes, and host-controlled limits.
 ## Contents
 
 1. [Choose the right representation](#1-choose-the-right-representation)
+   - [JSON boundaries](#json-boundaries)
 2. [Use blocks as callbacks](#2-use-blocks-as-callbacks)
    - [Recover with try/catch/throw](#recover-with-trycatchthrow)
 3. [Build an arena-backed record](#3-build-an-arena-backed-record)
@@ -48,6 +49,33 @@ arena (owner)
 
 Each allocation has its own bounds and lifetime. `ptr-add` moves within one
 allocation; it cannot wander into the next record.
+
+### JSON boundaries
+
+The core `json-parse` and `json-stringify` words turn JSON into ordinary EzLang
+values and back—no filesystem access or module include is required:
+
+```ezlang
+"{\"user\":\"Ada\",\"enabled\":true,\"scores\":[8,13]}" json-parse let packet
+packet "user" table-get print
+packet "scores" table-get 1 array-get print
+packet "enabled" table-get print
+packet json-stringify sys-write-line
+```
+
+Objects become string-keyed tables; arrays become dense integer-keyed tables.
+JSON `null`, booleans, numbers, and strings map to `nil`, `bool`, numeric, and
+string values. Object keys serialize deterministically in sorted order. Empty
+JSON objects and arrays retain their distinct table kinds.
+
+The conversion is deliberately strict: duplicate object keys, mixed/sparse table
+keys, cycles, unsupported values, invalid UTF-8, and non-finite numbers are
+rejected. Parsed entries and strings, serialized output, input size, container
+size, and nesting depth all use the runtime's limits. Malformed JSON is a runtime
+error; `try/catch` catches only explicit `throw` values, so use the host's
+protected `pcall*` API when a host needs to handle parse failures.
+
+**Try it:** [`json.ez`](../tests/json.ez) · [API details](API.md#json-words)
 
 ---
 

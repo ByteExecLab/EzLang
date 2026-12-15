@@ -18,6 +18,8 @@ set(EZLANG_CORE_SOURCES
         src/Stack.cpp
         src/Stack.h
         src/EzMemory.h
+        src/Json.cpp
+        src/Json.h
         src/Utils.cpp
         src/Utils.h
         # Front end

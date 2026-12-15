@@ -227,7 +227,8 @@ void EzRuntime::applyRuntimeLimits() {
         m_limits.maxStackDepth,
         m_limits.maxTableEntries,
         m_limits.maxStringBytes,
-        m_limits.maxAllocationBudget
+        m_limits.maxAllocationBudget,
+        m_limits.maxJsonDepth
     );
 }
 

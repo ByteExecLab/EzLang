@@ -576,6 +576,19 @@ Pure script helpers live in `std/` and are loaded with an include:
 `std/std_math.ez` provides `abs`, `min`, `max`, `clamp`, `sign`, `square`,
 `cube`, `is-even`, `is-odd`, `pow`, `gcd`, `lcm`, and `factorial`.
 
+The core also provides `json-parse` and `json-stringify`:
+
+```ezlang
+"{\"name\":\"EzLang\",\"items\":[1,2,3]}" json-parse let data
+data "name" table-get print
+data json-stringify sys-write-line ; raw JSON text (CLI host)
+```
+
+JSON arrays become integer-keyed tables; JSON objects become string-keyed tables.
+`nil`, booleans, numbers, and strings map to their corresponding JSON values.
+JSON parsing/serialization obey string, table-entry, allocation, and configurable
+nesting-depth limits. See the [JSON section in the API reference](docs/API.md#json-words).
+
 ---
 
 ## Embedding EzLang
@@ -594,7 +607,8 @@ auto runtime = engine.createRuntime(program, EzRuntimeLimits{
     .maxStackDepth = 1024,
     .maxTableEntries = 10000,
     .maxStringBytes = 1024 * 1024,
-    .maxAllocationBudget = 100000
+    .maxAllocationBudget = 100000,
+    .maxJsonDepth = 128
 });
 
 runtime.registerHostFunction(
@@ -673,7 +687,7 @@ runtime.callWord("greet", { StackValue{"world"}});
 | `EzBlock` / `EzBlockPtr` | A quoted block: compiled body plus the module that defined it |
 | `EzArena` / `EzArenaPtr` | A managed heap of pointer-addressable cells |
 | `EzPointer` / `EzPointerPtr` | A checked handle into one arena allocation |
-| `EzRuntimeLimits` | Instruction, call-depth, stack, table, string, allocation, and cancellation limits |
+| `EzRuntimeLimits` | Instruction, call-depth, stack, table, string, JSON-depth, allocation, and cancellation limits |
 | `EzCallResult` | Protected-call result with `ok`, `values`, and an optional error |
 
 ### Host integration
@@ -699,6 +713,7 @@ runtime.callWord("greet", { StackValue{"world"}});
 | `maxTableEntries` | Any single array/table and each arena's total allocated cells |
 | `maxStringBytes` | Any single string |
 | `maxAllocationBudget` | Aggregate runtime-created table entries, concatenated string bytes, quoted blocks, arenas, and arena cells per call cycle |
+| `maxJsonDepth` | Nested arrays/objects accepted by JSON parsing and serialization |
 | `cancelRequested` | Cooperative host cancellation |
 
 The same limits apply on the one-shot VM path: `EzEngine::runVm(...)` accepts
@@ -709,7 +724,10 @@ produces a normal runtime error through `pcallInitialize(...)`,
 failure instead of growing without bound. A `quote` charges one allocation unit
 when it is evaluated, and each `call` takes one `maxCallDepth` slot in both
 engines; a block's body instructions are charged normally. `arena-new` charges
-one unit and each cell from `alloc` charges one more.
+one unit and each cell from `alloc` charges one more. JSON parsing charges each
+object/array entry and decoded string bytes; serialization charges output bytes.
+Both operations enforce `maxStringBytes`, `maxTableEntries`,
+`maxAllocationBudget`, and `maxJsonDepth`.
 
 ### Global and module environments
 
@@ -813,7 +831,7 @@ ctest --test-dir build --output-on-failure
 | `ezlang_runtime_tests` | `EzRuntime`: protected calls, root-module context, defining-module state, imports, state hygiene, and every runtime limit on both engines |
 | `ezlang_host_io_tests` | The host boundary: silence without a sink, `EzHostIo` output and input, CLI parsing and exit codes |
 | `ezlang_error_tests` | The error contract: every phase as one `EzError`, through throwing and protected entry points, including VM and host-function failures |
-| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **62/62 agree, 0 known gaps** |
+| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **63/63 agree, 0 known gaps** |
 | `ezlang_embed_*` | The runnable examples, which double as smoke tests |
 
 Language-level tests are `.ez` scripts in `tests/` compared against their `.out`

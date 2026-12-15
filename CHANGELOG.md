@@ -21,6 +21,8 @@ The first release of the embeddable EzLang engine.
   faults and sandbox/resource failures remain uncatchable.
 - Named arena record helpers in `std/std_record.ez`: `record-new`, `record-get`,
   and `record-set` map field names to checked pointer offsets.
+- JSON words `json-parse`/`json-stringify` map JSON values to tables, with nesting,
+  string, container, and allocation limits shared by the interpreter and VM.
 
 ### Embedding
 
@@ -37,7 +39,7 @@ The first release of the embeddable EzLang engine.
 ### VM
 
 - The bytecode VM agrees with the interpreter on every script the test suite
-  runs: **62/62 scripts, 0 recorded gaps**.
+  runs: **63/63 scripts, 0 recorded gaps**.
 - Runtime limits are enforced on the VM as well as the interpreter, including
   quoted-block calls and quote allocation.
 - Nested words, module environments, blocks-as-frames, tables, natives, quoted

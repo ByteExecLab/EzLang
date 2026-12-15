@@ -97,7 +97,7 @@ Implemented on both engines with one-line `export { ... }` and
 `moduleEnvironment(...)`, `moduleNames()`, `rootModuleName()`, and
 module-qualified word calls.
 
-The parity suite reports **62/62 scripts agree, 443/443 checks, 0 known gaps**,
+The parity suite reports **63/63 scripts agree, 471/471 checks, 0 known gaps**,
 including module environments, include-once, nested words, block frames, and
 quoted blocks.
 

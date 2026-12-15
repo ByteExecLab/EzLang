@@ -1,0 +1,18 @@
+; Parse JSON objects, arrays, scalars, and serialize them deterministically.
+"{\"name\":\"EzLang\",\"active\":true,\"version\":1,\"values\":[1,null,\"two\"]}" json-parse let data
+
+data "name" table-get print
+data "active" table-get print
+data "values" table-get 2 array-get print
+data json-stringify print
+
+; Preserve empty array/object identity through table kind metadata.
+"[]" json-parse json-stringify print
+"{}" json-parse json-stringify print
+
+; JSON scalar roots are supported too.
+"null" json-parse json-stringify print
+"42" json-parse json-stringify print
+
+; Decode a UTF-16 surrogate pair and emit valid UTF-8 JSON.
+"\"\\uD83D\\uDE00\"" json-parse json-stringify sys-write-line

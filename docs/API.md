@@ -54,6 +54,7 @@ only when you need lower-level access that has not been promoted yet.
   - [`EzCallResult`](#ezcallresult)
   - [`EzRuntime`](#ezruntime)
 - [Interpreter Host Hooks](#interpreter-host-hooks)
+- [JSON Words](#json-words)
 - [Loader API](#loader-api)
   - [Two execution paths](#two-execution-paths)
 - [Example](#example)
@@ -152,8 +153,11 @@ Notes:
 Declared in [Common.h](../src/Common.h).
 
 ```cpp
+enum class EzTableKind : std::uint8_t { Generic, Array, Object };
+
 struct EzTable {
     std::unordered_map<EzTableKey, std::shared_ptr<StackValue>, EzTableKeyHash> entries;
+    EzTableKind kind = EzTableKind::Generic;
 
     EzTable() = default;
     explicit EzTable(std::vector<StackValue> src);
@@ -164,8 +168,9 @@ struct EzTable {
 
 Current language mapping:
 
-- `[ ... ]` produces a table with integer keys `0..n-1`
-- `{ "key" value ... }` produces a table with string keys
+- `[ ... ]` produces a table with integer keys `0..n-1` and `kind == Array`
+- `{ "key" value ... }` produces a table with string keys and `kind == Object`
+- JSON arrays/objects use the same key mapping; `kind` preserves empty `[]` versus `{}`
 
 ### `EzBlock` / `EzBlockPtr`
 
@@ -662,7 +667,7 @@ This is currently a one-shot execution path, not the main embedding API. The
 `EzRuntimeLimits` overload applies the same limits the interpreter honours:
 the instruction budget and cancel hook are checked on every dispatch, call
 depth counts word calls and quoted-block calls (not block frames), and the
-value stack, table entries, string bytes and aggregate allocation budget are
+value stack, table entries, string bytes, JSON nesting depth and aggregate allocation budget are
 all bounded. Evaluating a `quote` spends one allocation unit just as it does on
 the interpreter. Native words run
 against a runtime created with the same limits, and share its allocation
@@ -717,6 +722,7 @@ struct EzRuntimeLimits {
     size_t maxTableEntries = 10000;
     size_t maxStringBytes = 1024 * 1024;
     size_t maxAllocationBudget = 100000;
+    size_t maxJsonDepth = 128;
 };
 ```
 
@@ -728,7 +734,8 @@ Fields:
 - `maxStackDepth`: maximum number of values on the interpreter stack
 - `maxTableEntries`: maximum entries in any single array/table and total cells in one arena
 - `maxStringBytes`: maximum length of any single string value
-- `maxAllocationBudget`: aggregate runtime-created units per initialize/call cycle; table entries, concatenated string bytes, quoted blocks, arenas and arena cells each cost units
+- `maxAllocationBudget`: aggregate runtime-created units per initialize/call cycle; table entries, concatenated string bytes, quoted blocks, arenas, arena cells, parsed JSON entries/string bytes, and serialized JSON bytes cost units
+- `maxJsonDepth`: maximum nested array/object depth accepted by `json-parse` and `json-stringify`
 
 Limits are applied before every `initialize()`, `callWord()`,
 `callWordInModule()` and their protected forms, and to each one-shot
@@ -1196,6 +1203,39 @@ element on the shared stack and collecting what the block leaves there. The
 callback runs under the normal call-depth and allocation checks, so a recursive
 or quote-heavy callback cannot escape the host's limits.
 
+### JSON Words
+
+The core registers these words in every runtime; no module include or filesystem
+access is required.
+
+| Word | Stack effect | Description |
+| --- | --- | --- |
+| `json-parse` | `( string -- value )` | Parses one complete JSON document |
+| `json-stringify` | `( value -- string )` | Serializes a JSON-compatible value deterministically |
+
+Mapping:
+
+- JSON `null` becomes EzLang `nil`; JSON booleans remain `bool` values.
+- JSON numbers become `int` when they fit, otherwise `double` if representable.
+- JSON arrays become integer-keyed `EzTable`s; objects become string-keyed tables.
+- Parsed empty arrays and objects retain their kind, so they stringify as `[]` and
+  `{}` respectively. A generic empty table defaults to `[]`.
+- Object keys serialize in sorted order. Arrays must have dense integer keys from
+  zero; mixed or sparse-key tables are rejected.
+- Duplicate JSON object keys, invalid UTF-8/escapes, cyclic tables, unsupported
+  EzLang values (blocks, userdata, arenas, pointers), and non-finite numbers are
+  refused as runtime errors.
+
+JSON work shares the runtime's resource limits. Input/output and decoded strings
+respect `maxStringBytes`; parsed containers respect `maxTableEntries`; each parsed
+table entry and decoded string byte, and each serialized output byte, spends the
+allocation budget. `maxJsonDepth` bounds nested arrays and objects (default 128).
+The VM calls the same native implementation, so its limits and errors match the
+interpreter. Invalid JSON is a runtime failure, not a script-level `throw` value.
+
+**Example:** [`tests/json.ez`](../tests/json.ez) ·
+[Advanced guide](ADVANCED_GUIDE.md#json-boundaries)
+
 ---
 
 ## Loader API
@@ -1341,7 +1381,7 @@ Call frames:
 `EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm`
 compiles the same tokens to bytecode and runs them as a **one-shot** execution
 path; reusable runtimes are the interpreter path. Both engines agree on every
-script in the test suite — **62/62 scripts, 443/443 checks, 0 known gaps** — and
+script in the test suite — **63/63 scripts, 471/471 checks, 0 known gaps** — and
 `ezlang_parity_tests` fails when they diverge.
 
 The VM runs literals, arithmetic (including int-only `%`), `print`, the variable
@@ -1350,7 +1390,7 @@ and calls, `if`/`else`/`endif`, `while`/`do`/`end`, `start limit for name ...
 end`, `break`, `continue`, `return`, the six comparisons, the stack shufflers,
 table literals and accessors, block frames, quoted blocks and `call`,
 `try`/`catch`/`throw` for explicit script throws, the `array-map` stdlib word,
-the `trace` debug word, and the host's native words.
+the `trace` debug word, JSON conversion words, and the host's native words.
 It follows the interpreter's rules for all of them:
 a frame per call, `let` refusing a rebind, `set` reaching only a local it can
 see, globals only through their explicit syntax, a `const` refusing assignment,

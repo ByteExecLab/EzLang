@@ -13,6 +13,7 @@ struct EzRuntimeLimits {
     std::size_t maxTableEntries = 10000;
     std::size_t maxStringBytes = 1024 * 1024;
     std::size_t maxAllocationBudget = 100000;
+    std::size_t maxJsonDepth = 128;
 };
 
 #endif // EZLANG_EZRUNTIMELIMITS_H

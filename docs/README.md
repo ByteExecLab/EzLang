@@ -18,7 +18,7 @@ the core.
 | If you want to… | Read |
 | --- | --- |
 | Embed EzLang in a C++ application | [Embedding guide](EMBEDDING.md) |
-| Build arena-backed records, linked structures, callbacks, and recoverable script errors | [Advanced guide](ADVANCED_GUIDE.md) |
+| Parse/serialize JSON and use arena records, callbacks, and explicit exceptions | [Advanced guide](ADVANCED_GUIDE.md) |
 | Look up a type or method | [API reference](API.md) |
 | Understand module isolation and imports | [Module environments](MODULE_ENVIRONMENTS.md) |
 | See how v1.0.0 was verified | [v1 readiness record](V1_READINESS.md) |
@@ -79,10 +79,10 @@ the core.
 | Language model | Stack-based, postfix, word-oriented |
 | Reference engine | Interpreter |
 | Second engine | Bytecode VM |
-| Interpreter/VM parity | 62/62 scripts, 443/443 checks, 0 known gaps |
+| Interpreter/VM parity | 63/63 scripts, 471/471 checks, 0 known gaps |
 | Host boundary | `EzEngine` → `EzCompiledProgram` → `EzRuntime` |
 | Core I/O | None; the host installs `EzHostIo` and native words |
-| Runtime limits | Instructions, call depth, stack, tables, strings, arena cells, allocation, cancellation |
+| Runtime limits | Instructions, call depth, stack, tables, strings, arena cells, JSON depth, allocation, cancellation |
 | License | MIT |
 
 ---

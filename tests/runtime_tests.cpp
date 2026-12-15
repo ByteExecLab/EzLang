@@ -1439,6 +1439,36 @@ end
                               "Execution cancelled by host", "VM cancellation inside try");
     }
 
+    void jsonWordsHonorRuntimeLimits() {
+        EzEngine engine;
+        auto verifyFailure = [&](const std::string& source, const EzRuntimeLimits& limits,
+                                 const std::string& message, const std::string& context) {
+            const auto program = engine.compile(source, context + ".ez");
+            EzRuntime runtime = engine.createRuntime(program, limits);
+            requireError(runtime.pcallInitialize(), message, context + " interpreter");
+            requireVmLimitFailure(engine, program, limits, message, context + " VM");
+        };
+
+        verifyFailure("\"[1]\" json-parse",
+                      EzRuntimeLimits{.maxAllocationBudget = 0},
+                      "json-parse: allocation budget exceeded", "JSON parse allocation budget");
+        verifyFailure("\"[1]\" json-parse",
+                      EzRuntimeLimits{.maxStringBytes = 2},
+                      "string size limit exceeded", "JSON input size limit");
+        verifyFailure("\"[1]\" json-parse",
+                      EzRuntimeLimits{.maxTableEntries = 0},
+                      "json-parse: table entry limit exceeded", "JSON table entry limit");
+        verifyFailure("\"[[[]]]\" json-parse",
+                      EzRuntimeLimits{.maxJsonDepth = 1},
+                      "json-parse: invalid JSON", "JSON nesting depth limit");
+        verifyFailure("[ 1 ] json-stringify",
+                      EzRuntimeLimits{.maxStringBytes = 2},
+                      "json-stringify: string size limit exceeded", "JSON output size limit");
+        verifyFailure("[ 1 ] json-stringify",
+                      EzRuntimeLimits{.maxAllocationBudget = 2},
+                      "json-stringify: allocation budget exceeded", "JSON output allocation budget");
+    }
+
     void vmHonoursInstructionBudget() {
         EzEngine engine;
         const auto program = engine.compile(R"(
@@ -2352,6 +2382,7 @@ int main() {
         {"runawayScriptReturnsQuickly", runawayScriptReturnsQuickly},
         {"caughtThrowsLeaveRuntimeUsable", caughtThrowsLeaveRuntimeUsable},
         {"tryCatchCannotSwallowResourceFailures", tryCatchCannotSwallowResourceFailures},
+        {"jsonWordsHonorRuntimeLimits", jsonWordsHonorRuntimeLimits},
         {"vmHonoursInstructionBudget", vmHonoursInstructionBudget},
         {"vmHonoursCallDepth", vmHonoursCallDepth},
         {"vmHonoursStackDepth", vmHonoursStackDepth},

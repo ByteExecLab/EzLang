@@ -1142,6 +1142,32 @@ namespace {
         }
     }
 
+    /** JSON parse/serialize refusals are the same in both backends. */
+    void bothEnginesRejectTheSameJsonInputs() {
+        const std::vector<std::pair<std::string, std::string>> cases = {
+            {"malformed JSON", "\"{\" json-parse\n"},
+            {"duplicate object keys", "\"{\\\"a\\\":1,\\\"a\\\":2}\" json-parse\n"},
+            {"non-string JSON input", "7 json-parse\n"},
+            {"unsupported value type", "quote 1 end json-stringify\n"},
+            {"sparse array table", "[ ] 1 4 table-set json-stringify\n"},
+            {"mixed table keys", "{ \"a\" 1 } 0 2 table-set json-stringify\n"},
+            {"cyclic table", "[ ] dup 0 over table-set drop json-stringify\n"},
+        };
+
+        for (const auto& [name, source] : cases) {
+            const Outcome interpreted = runSource(source, "json_" + name + ".ez", false);
+            const Outcome vm = runSource(source, "json_" + name + ".ez", true);
+
+            check(!interpreted.ok, name + ": the interpreter should refuse this JSON operation");
+            check(!vm.ok, name + ": the VM should refuse this JSON operation too");
+            check(interpreted.phase == vm.phase,
+                  name + ": interpreter/VM phases differ ('" + interpreted.phase + "' vs '" + vm.phase + "')");
+            check(interpreted.message == vm.message,
+                  name + ": interpreter/VM messages differ ('" + interpreted.message + "' vs '" +
+                      vm.message + "')");
+        }
+    }
+
     /**
      * Managed memory is native to both engines.
      *
@@ -1310,6 +1336,7 @@ int main() {
     bothEnginesCallTheSameBlocks();
     bothEnginesCatchTheSameExplicitThrows();
     bothEnginesKeepRuntimeFailuresOutsideCatch();
+    bothEnginesRejectTheSameJsonInputs();
     bothEnginesRefuseTheSameBlockCalls();
     bothEnginesUseManagedMemory();
     bothEnginesRefuseTheSameMemoryMistakes();

@@ -6,7 +6,7 @@ EzLang's host boundary is `EzEngine` + `EzRuntime`: compile a reusable
 `EzCompiledProgram`, create a runtime, register capabilities, initialize once,
 and call words as needed. The interpreter is the reference embedding backend;
 the VM is a one-shot execution path that currently agrees with it on all
-**62/62 scripts and 443/443 parity checks**, with no known gaps. Coverage includes
+**63/63 scripts and 471/471 parity checks**, with no known gaps. Coverage includes
 quoted blocks, `array-map`, managed arenas, and checked pointers as well as the
 core language.
 
@@ -192,7 +192,7 @@ See [`embed_sandbox.cpp`](../examples/embed_sandbox.cpp).
 
 ## 6. Sandboxing and cancellation
 
-`EzRuntimeLimits` controls instruction count, nested word/block depth, stack depth, individual table size, arena cell capacity, individual string size, and aggregate allocation per call cycle. See the [advanced guide](ADVANCED_GUIDE.md#6-understand-lifetime-and-limits) for the arena lifetime rules and a complete record example.
+`EzRuntimeLimits` controls instruction count, nested word/block depth, stack depth, individual table size, arena cell capacity, individual string size, aggregate allocation per call cycle, and JSON nesting depth. See the [advanced guide](ADVANCED_GUIDE.md#6-understand-lifetime-and-limits) for memory lifetimes and [JSON boundaries](ADVANCED_GUIDE.md#json-boundaries).
 
 ```cpp
 EzRuntime runtime = engine.createRuntime(program, EzRuntimeLimits{
@@ -202,7 +202,8 @@ EzRuntime runtime = engine.createRuntime(program, EzRuntimeLimits{
     .maxStackDepth = 1024,
     .maxTableEntries = 10000,
     .maxStringBytes = 1024 * 1024,
-    .maxAllocationBudget = 100000
+    .maxAllocationBudget = 100000,
+    .maxJsonDepth = 128
 });
 ```
 

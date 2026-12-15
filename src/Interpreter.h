@@ -285,7 +285,8 @@ public:
                           size_t maxStackDepth = std::numeric_limits<size_t>::max(),
                           size_t maxTableEntries = std::numeric_limits<size_t>::max(),
                           size_t maxStringBytes = std::numeric_limits<size_t>::max(),
-                          size_t maxAllocationBudget = std::numeric_limits<size_t>::max());
+                          size_t maxAllocationBudget = std::numeric_limits<size_t>::max(),
+                          size_t maxJsonDepth = 128);
     void resetRuntimeCounters();
 
     /**
@@ -1705,6 +1706,9 @@ private:
      */
     void registerMemoryWords();
 
+    /** Registers bounded JSON parsing and serialization words. */
+    void registerJsonWords();
+
     /**
      * @brief Computes the length of an array on the stack and pushes the result.
      *
@@ -2376,6 +2380,7 @@ private:
     size_t m_maxTableEntries = std::numeric_limits<size_t>::max();
     size_t m_maxStringBytes = std::numeric_limits<size_t>::max();
     size_t m_maxAllocationBudget = std::numeric_limits<size_t>::max();
+    size_t m_maxJsonDepth = 128;
     size_t m_allocationUsed = 0;
     std::function<bool()> m_cancelRequested;
 };
