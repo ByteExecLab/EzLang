@@ -18,6 +18,7 @@ the core.
 | If you want to… | Read |
 | --- | --- |
 | Embed EzLang in a C++ application | [Embedding guide](EMBEDDING.md) |
+| Build arena-backed records, linked structures, and callbacks | [Advanced guide](ADVANCED_GUIDE.md) |
 | Look up a type or method | [API reference](API.md) |
 | Understand module isolation and imports | [Module environments](MODULE_ENVIRONMENTS.md) |
 | See how v1.0.0 was verified | [v1 readiness record](V1_READINESS.md) |
@@ -38,10 +39,11 @@ the core.
 
 ### I want to understand the runtime
 
-1. [API: core types](API.md#core-types)
-2. [API: runtime API](API.md#runtime-api)
-3. [Module environments](MODULE_ENVIRONMENTS.md)
-4. [Loader API](API.md#loader-api)
+1. [Advanced guide: representation and lifetime](ADVANCED_GUIDE.md#1-choose-the-right-representation)
+2. [API: core types](API.md#core-types)
+3. [API: runtime API](API.md#runtime-api)
+4. [Module environments](MODULE_ENVIRONMENTS.md)
+5. [Loader API](API.md#loader-api)
 
 ### I want to see working code
 
@@ -50,6 +52,8 @@ the core.
 - [`embed_sandbox.cpp`](../examples/embed_sandbox.cpp) — limits and cancellation
 - [`embed_values.cpp`](../examples/embed_values.cpp) — tables and userdata
 - [`all.ez`](../examples/all.ez) — the language tour
+- [`game_world.ez`](../examples/game_world.ez) — linked entities and pointer-based updates
+- [`arena_stack.ez`](../examples/arena_stack.ez) — a reusable arena-backed stack
 
 ---
 
@@ -57,7 +61,8 @@ the core.
 
 | Document | Status | Covers |
 | --- | --- | --- |
-| [API reference](API.md) | Current for v1.0.0 | Host-facing C++ types, engine, runtime, loader, block/quote values |
+| [Advanced guide](ADVANCED_GUIDE.md) | Current | Arena-backed data, pointer lifetimes, blocks, callbacks, and limits |
+| [API reference](API.md) | Current for v1.0.0 | Host-facing C++ types, engine, runtime, loader, block/quote and memory values |
 | [Embedding guide](EMBEDDING.md) | Current for v1.0.0 | Recipes, host I/O, limits, modules, call frames |
 | [Module environments](MODULE_ENVIRONMENTS.md) | Current for v1.0.0 | Per-module state, lookup, imports and exports |
 | [v1 readiness](V1_READINESS.md) | Historical | The blockers and checklist that produced v1.0.0 |

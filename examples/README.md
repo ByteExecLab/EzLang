@@ -11,6 +11,8 @@ The C++ examples are standalone C++20 programs linking `ezlang_core`; they are b
 | [`memory_record.ez`](memory_record.ez) | Store and update a fixed-layout game entity (`x`, `y`, `health`) in an arena. |
 | [`memory_linked_list.ez`](memory_linked_list.ez) | Link arena-allocated nodes with pointers and traverse until `nil`. |
 | [`memory_reuse.ez`](memory_reuse.ez) | Free an allocation, reuse its range, and keep old pointers invalid. |
+| [`game_world.ez`](game_world.ez) | Simulate combat across linked entity records, update health through pointers, and free the world arena. |
+| [`arena_stack.ez`](arena_stack.ez) | Implement a LIFO stack from linked arena nodes, then reuse freed allocations. |
 
 Build and run from the repository root:
 
@@ -30,4 +32,4 @@ Executables use the `ezlang_` prefix, for example `ezlang_embed_basic` and `ezla
 
 All examples return a nonzero exit code on unexpected failure. The sandbox example deliberately exercises script failures and a runaway loop; those failures are expected and are reported through `EzCallResult` without terminating the host.
 
-See [`../docs/EMBEDDING.md`](../docs/EMBEDDING.md) for the integration guide and [`../docs/API.md`](../docs/API.md) for the API reference.
+See [`../docs/ADVANCED_GUIDE.md`](../docs/ADVANCED_GUIDE.md) for advanced language patterns, [`../docs/EMBEDDING.md`](../docs/EMBEDDING.md) for the integration guide, and [`../docs/API.md`](../docs/API.md) for the API reference.

@@ -1,14 +1,14 @@
 # Embedding guide
 
-**Status:** current for v1.0.0 · [Docs index](README.md) · [API reference](API.md) · [Examples](../examples/README.md)
+**Status:** current for v1.0.0 · [Docs index](README.md) · [Advanced guide](ADVANCED_GUIDE.md) · [API reference](API.md) · [Examples](../examples/README.md)
 
 EzLang's host boundary is `EzEngine` + `EzRuntime`: compile a reusable
 `EzCompiledProgram`, create a runtime, register capabilities, initialize once,
 and call words as needed. The interpreter is the reference embedding backend;
-the VM is a one-shot execution path that agrees with it on every script in
-`tests/` (parity: 52/52, no recorded gaps). Every feature the interpreter runs
-is now part of the parity suite, including `const` declarations and the `trace`
-debug word.
+the VM is a one-shot execution path that currently agrees with it on all
+**60/60 scripts and 383/383 parity checks**, with no known gaps. Coverage includes
+quoted blocks, `array-map`, managed arenas, and checked pointers as well as the
+core language.
 
 ## Contents
 
@@ -154,7 +154,7 @@ runtime.registerHostFunction("host-add", 2, [](const auto& args) {
 
 Validate value types before using `std::get`. For userdata, prefer the typed helpers over manual casts. Exceptions from a host callback are converted to script runtime errors at the runtime boundary.
 
-`StackValue` supports `nil`, integers, doubles, strings, booleans, tables, and userdata. Tables are shared pointers: retaining or passing one shares its mutations. Create typed userdata with `makeUserDataValue<T>(handle, typeName)` and read it with `getUserData<T>(value, typeName)`, which checks both the recorded C++ type and the host-visible name before returning a typed `shared_ptr<T>`. `isUserData<T>(...)` is the non-throwing check for the same conditions.
+`StackValue` supports `nil`, numbers, strings, booleans, tables, quoted blocks, arenas, pointers, and userdata. These values cross the host boundary as shared handles where applicable; retaining a table or arena keeps observing the same object. Arena pointers are weak, checked handles, so retain the arena for as long as a pointer may be used. Create typed userdata with `makeUserDataValue<T>(handle, typeName)` and read it with `getUserData<T>(value, typeName)`, which checks both the recorded C++ type and the host-visible name before returning a typed `shared_ptr<T>`. `isUserData<T>(...)` is the non-throwing check for the same conditions.
 
 ```cpp
 struct Player { int health = 100; };
@@ -192,7 +192,7 @@ See [`embed_sandbox.cpp`](../examples/embed_sandbox.cpp).
 
 ## 6. Sandboxing and cancellation
 
-`EzRuntimeLimits` controls instruction count, nested word depth, stack depth, individual table size, individual string size, and aggregate allocation per call cycle.
+`EzRuntimeLimits` controls instruction count, nested word/block depth, stack depth, individual table size, arena cell capacity, individual string size, and aggregate allocation per call cycle. See the [advanced guide](ADVANCED_GUIDE.md#6-understand-lifetime-and-limits) for the arena lifetime rules and a complete record example.
 
 ```cpp
 EzRuntime runtime = engine.createRuntime(program, EzRuntimeLimits{

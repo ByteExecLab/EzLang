@@ -1,0 +1,14 @@
+Before combat: id, then health
+1
+100
+2
+30
+3
+70
+After combat: id, then health
+1
+100
+2
+18
+3
+-10

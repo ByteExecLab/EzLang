@@ -1,0 +1,56 @@
+; Tiny game-world simulation.
+; Each entity record is [id, x, y, health, next-entity-pointer].
+arena-new let world
+world 5 alloc let player
+world 5 alloc let slime
+world 5 alloc let ogre
+
+; Initialise records.
+player 0 ptr-add 1 store drop
+player 1 ptr-add 4 store drop
+player 2 ptr-add 7 store drop
+player 3 ptr-add 100 store drop
+player 4 ptr-add slime store drop
+
+slime 0 ptr-add 2 store drop
+slime 1 ptr-add 6 store drop
+slime 2 ptr-add 8 store drop
+slime 3 ptr-add 30 store drop
+slime 4 ptr-add ogre store drop
+
+ogre 0 ptr-add 3 store drop
+ogre 1 ptr-add 9 store drop
+ogre 2 ptr-add 8 store drop
+ogre 3 ptr-add 70 store drop
+ogre 4 ptr-add nil store drop
+
+; Apply damage to the health field (cell 3).
+word damage 2
+    over 3 ptr-add load
+    swap -
+    swap 3 ptr-add
+    swap store drop
+end
+
+; Report each entity's id and current health while following the linked list.
+word print-world 1
+    let current
+    current ? not while
+        current load print
+        current 3 ptr-add load print
+        current 4 ptr-add load set current
+    do
+    end
+end
+
+"Before combat: id, then health" sys-write-line
+player print-world
+
+slime 12 damage
+ogre 80 damage
+
+"After combat: id, then health" sys-write-line
+player print-world
+
+; The entire world is owned by one arena and can be released at once.
+world arena-free

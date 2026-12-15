@@ -1,0 +1,62 @@
+; A linked LIFO stack whose nodes are two-cell arena allocations:
+; [value, pointer-to-previous-node].
+word push-node 3
+    let value
+    let previous
+    let heap
+    heap 2 alloc let node
+    node value store drop
+    node 1 ptr-add previous store drop
+    node
+end
+
+; Returns ( previous-head value ). On an empty stack, returns ( nil nil ).
+word pop-node 1
+    let node
+    node ? if
+        nil nil
+        return
+    endif
+
+    node 1 ptr-add load let previous
+    node load let value
+    node free
+    previous value
+end
+
+word stack-demo 0
+    arena-new let heap
+    nil let head
+
+    heap head 10 push-node set head
+    heap head 20 push-node set head
+    heap head 30 push-node set head
+
+    "Pop in LIFO order:" sys-write-line
+    head pop-node
+    let value
+    set head
+    value print
+
+    head pop-node
+    set value
+    set head
+    value print
+
+    head pop-node
+    set value
+    set head
+    value print
+
+    ; The freed two-cell allocations are reused for this node.
+    "Push after popping all nodes:" sys-write-line
+    heap head 99 push-node set head
+    head pop-node
+    set value
+    set head
+    value print
+
+    heap arena-free
+end
+
+stack-demo

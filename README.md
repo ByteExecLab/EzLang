@@ -133,6 +133,7 @@ interpreter and `--vm`. Tests and the parity suite are covered in
 | [`docs/README.md`](docs/README.md) | Documentation index and reading paths |
 | [`docs/API.md`](docs/API.md) | Host API reference: every public type and call |
 | [`docs/EMBEDDING.md`](docs/EMBEDDING.md) | Embedding guide, limits, modules, and userdata |
+| [`docs/ADVANCED_GUIDE.md`](docs/ADVANCED_GUIDE.md) | Advanced patterns: callbacks, arena records, linked structures, lifetimes, and limits |
 | [`ROADMAP.md`](ROADMAP.md) | Milestones, design decisions, and future work |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history |
 
