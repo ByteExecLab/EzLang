@@ -2334,6 +2334,18 @@ end
     }
 }
 
+void checkStackReportsAvailableSpace() {
+    EzEngine engine;
+    const auto program = engine.compile("word noop 0\nend\n", "stack_check.ez");
+    auto runtime = engine.createRuntime(program, EzRuntimeLimits{.maxStackDepth = 4});
+    require(runtime.checkStack(0), "checkStack(0) should succeed");
+    require(runtime.checkStack(4), "checkStack(4) should succeed at empty stack");
+    require(!runtime.checkStack(5), "checkStack over max should fail");
+    runtime.pushUserData(std::make_shared<int>(1), "i");
+    runtime.pushUserData(std::make_shared<int>(2), "i");
+    require(runtime.checkStack(2), "checkStack should consider current depth");
+    require(!runtime.checkStack(3), "checkStack should fail when not enough room");
+}
 void vmRuntimeHandlesHostGlobalsAndLimits() {
     EzEngine engine;
     const auto program = engine.compile("0 var counter\nword inc 1\n    @counter + ! counter\n    @counter\nend\nword spin 0\n    while 1 do\n    end\nend\n", "vm_glob.ez");
@@ -2446,6 +2458,7 @@ int main() {
         {"vmRuntimeReportsErrorsLikeInterpreter", vmRuntimeReportsErrorsLikeInterpreter},
         {"vmRuntimeSupportsModulesAndRepeatedCalls", vmRuntimeSupportsModulesAndRepeatedCalls},
         {"vmRuntimeHandlesHostGlobalsAndLimits", vmRuntimeHandlesHostGlobalsAndLimits},
+        {"checkStackReportsAvailableSpace", checkStackReportsAvailableSpace},
         {"pcallWordCarriesLocationAndSnippet", pcallWordCarriesLocationAndSnippet},
         {"pcallInitializeIsIdempotent", pcallInitializeIsIdempotent},
         {"aWordDefinedInACallIsLexicalAndDisappearsWithIt", aWordDefinedInACallIsLexicalAndDisappearsWithIt},

@@ -20,6 +20,13 @@ size_t Stack::maxDepth() const {
     return m_maxDepth;
 }
 
+bool Stack::checkStack(const size_t n) const {
+    if (n > m_maxDepth) {
+        return false;
+    }
+    return m_stack.size() <= m_maxDepth - n;
+}
+
 void Stack::ensureCapacity(const size_t additional) const {
     if (m_stack.size() > m_maxDepth || additional > m_maxDepth - m_stack.size()) {
         throw EzRuntimeFailure(

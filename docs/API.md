@@ -809,6 +809,7 @@ public:
                             std::function<ControlSignal(Interpreter&)> fn);
     void registerHostFunction(const std::string& name, int arity, EzHostFunction fn);
     void pushUserData(std::shared_ptr<void> handle, std::string typeName);
+    [[nodiscard]] bool checkStack(size_t n) const;
 
     template <typename T>
     void pushUserData(std::shared_ptr<T> handle, std::string typeName = {});
@@ -1174,6 +1175,12 @@ std::shared_ptr<T> getUserData(const StackValue& value,
 
 Pushes userdata directly onto the stack. The typed overload records the C++ type through
 `makeUserData<T>(...)`.
+
+#### `checkStack(size_t n)`
+
+Ensures the runtime stack has room for at least `n` extra values. Returns `false` when
+the push would exceed the configured `maxStackDepth`; never shrinks the stack. This is
+the EzLang equivalent of Lua's `lua_checkstack`.
 
 #### `isUserData<T>(...)`
 

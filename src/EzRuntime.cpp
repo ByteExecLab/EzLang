@@ -169,6 +169,13 @@ void EzRuntime::pushUserData(std::shared_ptr<void> handle, std::string typeName)
     m_interpreter.pushUserData(std::move(handle), std::move(typeName));
 }
 
+bool EzRuntime::checkStack(size_t n) const {
+    if (m_backend == EzExecutionBackend::VM && m_vm) {
+        return m_vm->stack().checkStack(n);
+    }
+    return m_interpreter.stack().checkStack(n);
+}
+
 void EzRuntime::setRuntimeLimits(EzRuntimeLimits limits) {
     m_limits = std::move(limits);
     applyRuntimeLimits();

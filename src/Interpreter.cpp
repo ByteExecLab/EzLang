@@ -277,6 +277,7 @@ Interpreter::Interpreter(std::vector<Token> tokens,
     registerCollectionWords();
     registerMemoryWords();
     registerJsonWords();
+    registerTypeWords();
 }
 
 void Interpreter::registerCollectionWords() {
@@ -723,6 +724,62 @@ void Interpreter::registerMemoryWords() {
     });
 }
 
+void Interpreter::registerTypeWords() {
+    registerHostFunction("is-string", 1, [](const std::vector<StackValue>& args) {
+        return std::vector<StackValue>{ std::holds_alternative<std::string>(args[0]) };
+    });
+
+    registerHostFunction("is-int", 1, [](const std::vector<StackValue>& args) {
+        return std::vector<StackValue>{ std::holds_alternative<int>(args[0]) };
+    });
+
+    registerHostFunction("is-float", 1, [](const std::vector<StackValue>& args) {
+        return std::vector<StackValue>{ std::holds_alternative<double>(args[0]) };
+    });
+
+    registerHostFunction("is-number", 1, [](const std::vector<StackValue>& args) {
+        return std::vector<StackValue>{ std::holds_alternative<int>(args[0]) || std::holds_alternative<double>(args[0]) };
+    });
+
+    registerHostFunction("is-bool", 1, [](const std::vector<StackValue>& args) {
+        return std::vector<StackValue>{ std::holds_alternative<bool>(args[0]) };
+    });
+
+    registerHostFunction("is-nil", 1, [](const std::vector<StackValue>& args) {
+        return std::vector<StackValue>{ std::holds_alternative<std::monostate>(args[0])};
+    });
+
+    registerHostFunction("is-table", 1, [](const std::vector<StackValue>& args) {
+        return std::vector<StackValue>{ std::holds_alternative<EzTablePtr>(args[0])};
+    });
+
+    registerHostFunction("is-array", 1, [](const std::vector<StackValue>& args) {
+        const auto* t = std::get_if<EzTablePtr>(&args[0]);
+        return std::vector<StackValue>{t && *t && (*t)->kind == EzTableKind::Array};
+    });
+
+    registerHostFunction("is-object", 1, [](const std::vector<StackValue>& args) {
+        const auto* t = std::get_if<EzTablePtr>(&args[0]);
+        return std::vector<StackValue>{t && *t && (*t)->kind == EzTableKind::Object};
+    });
+
+    registerHostFunction("is-block", 1, [](const std::vector<StackValue>& args) {
+        return std::vector<StackValue>{ std::holds_alternative<EzBlockPtr>(args[0]) };
+    });
+
+    registerHostFunction("is-userdata", 1, [](const std::vector<StackValue>& args) {
+        return std::vector<StackValue>{ std::holds_alternative<EzUserDataPtr>(args[0]) };
+    });
+
+    registerHostFunction("is-arena", 1, [](const std::vector<StackValue>& args) {
+        return std::vector<StackValue>{ std::holds_alternative<EzArenaPtr>(args[0]) };
+    });
+
+    registerHostFunction("is-pointer", 1, [](const std::vector<StackValue>& args) {
+        return std::vector<StackValue>{ std::holds_alternative<EzPointerPtr>(args[0]) };
+    });
+}
+
 void Interpreter::registerJsonWords() {
     auto makeBudget = [](Interpreter& interpreter) {
         return EzJsonBudget{
@@ -745,7 +802,7 @@ void Interpreter::registerJsonWords() {
 
     // ( json-text -- value )
     registerNativeWord("json-parse", 1, [makeBudget](Interpreter& I) -> ControlSignal {
-        StackValue sourceValue = I.stack().pop();
+        const StackValue sourceValue = I.stack().pop();
         if (!std::holds_alternative<std::string>(sourceValue)) {
             throw std::runtime_error("[ERROR]: json-parse: expected string");
         }
@@ -755,7 +812,7 @@ void Interpreter::registerJsonWords() {
 
     // ( value -- json-text )
     registerNativeWord("json-stringify", 1, [makeBudget](Interpreter& I) -> ControlSignal {
-        StackValue value = I.stack().pop();
+        const StackValue value = I.stack().pop();
         I.stack().push(EzJson::stringify(value, makeBudget(I)));
         return ControlSignal::None;
     });
@@ -1838,6 +1895,10 @@ void Interpreter::registerHostFunction(const std::string& name, const int arity,
 }
 
 Stack &Interpreter::stack() {
+    return m_stack;
+}
+
+const Stack &Interpreter::stack() const {
     return m_stack;
 }
 

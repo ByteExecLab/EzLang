@@ -34,6 +34,15 @@ public:
     size_t maxDepth() const;
 
     /**
+     * @brief Ensures the stack can accept at least @p n extra elements.
+     *
+     * Returns false when pushing @p n values would exceed the configured
+     * maximum depth. Never shrinks the stack.
+     */
+    [[nodiscard]]
+    bool checkStack(size_t n) const;
+
+    /**
      * Checks if the stack is empty.
      *
      * @return True if the stack is empty, otherwise false.

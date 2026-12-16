@@ -268,6 +268,7 @@ public:
     void registerHostFunction(const std::string& name, int arity, EzHostFunction fn);
 
     Stack& stack();
+    [[nodiscard]] const Stack& stack() const;
 
     /**
      * Installs the host I/O sink used by PRINT, TRACE and the sys-* words.
@@ -1708,6 +1709,8 @@ private:
 
     /** Registers bounded JSON parsing and serialization words. */
     void registerJsonWords();
+
+    void registerTypeWords();
 
     /**
      * @brief Computes the length of an array on the stack and pushes the result.
