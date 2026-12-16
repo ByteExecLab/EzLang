@@ -23,6 +23,7 @@ The first release of the embeddable EzLang engine.
   and `record-set` map field names to checked pointer offsets.
 - JSON words `json-parse`/`json-stringify` map JSON values to tables, with nesting,
   string, container, and allocation limits shared by the interpreter and VM.
+- Bounded core string and conversion words: `string-len/slice/find/contains/starts-with/ends-with/split/join/replace/trim` and `to-string/to-int/to-float` (byte-oriented, strict conversions, runtime limits enforced).
 - VM-backed `EzRuntime` path (`EzExecutionBackend::VM`) with the same runtime lifecycle/API as the interpreter backend (initialize, repeated word calls, globals/modules, limits).
 - EzRuntime::checkStack(n) / Stack::checkStack(n) for Lua-style host stack-capacity checks.
 - Core type predicates: is-nil/is-bool/is-int/is-float/is-number/is-string/is-table/is-array/is-object/is-block/is-userdata/is-arena/is-pointer.

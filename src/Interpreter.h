@@ -1258,7 +1258,7 @@ private:
      *
      * @param value A const reference to the std::variant whose value is to be printed.
      */
-    void printVariant(const StackValue& value);
+    void printVariant(const StackValue& value) const;
 
     void defineVariable(bool isConst);
 
@@ -2144,7 +2144,7 @@ private:
      * @throws std::runtime_error If the stack contains fewer elements than required.
      */
     void ensureStackSize(size_t needed, const std::string& opName) const;
-
+public:
     /**
      * @brief Ensures a table can accept additional entries without exceeding the configured limit.
      *
@@ -2179,6 +2179,7 @@ private:
      */
     void chargeAllocation(size_t units, const std::string& opName);
 
+private:
     /**
      * Retrieves the current token being processed by the interpreter.
      *

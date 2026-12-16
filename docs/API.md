@@ -1256,6 +1256,35 @@ The core registers these predicates in every runtime:
 
 `is-array` and `is-object` inspect table kind metadata (including JSON-parsed empty arrays/objects). `is-table` matches all table kinds.
 
+### String Words
+
+The core registers these bounded string words in every runtime. They are **byte-oriented** (not UTF-8 codepoint-aware) and use **0-based** byte offsets. `string-slice` may split a UTF-8 sequence; JSON words still reject invalid UTF-8.
+
+| Word | Stack effect | Description |
+| --- | --- | --- |
+| `string-len` | `( string -- int )` | Byte length |
+| `string-slice` | `( string start count -- string )` | Byte slice; negative `start` counts from end; `count == -1` means to end |
+| `string-find` | `( haystack needle -- int )` | First byte index, or `-1` if not found; empty needle returns `0` |
+| `string-contains` | `( haystack needle -- bool )` | `true` when `needle` occurs |
+| `string-starts-with` | `( string prefix -- bool )` | Byte prefix test |
+| `string-ends-with` | `( string suffix -- bool )` | Byte suffix test |
+| `string-split` | `( string separator -- array )` | Non-overlapping split; empty separator is an error; keeps empty fields |
+| `string-join` | `( array separator -- string )` | Joins a dense array of strings |
+| `string-replace` | `( string needle replacement -- string )` | Replaces all non-overlapping matches; empty needle is an error |
+| `string-trim` | `( string -- string )` | Trims ASCII whitespace (`space`, `\t`, `\n`, `\r`, `\f`, `\v`) |
+
+String results are checked against `maxStringBytes` and charged against the allocation budget. `string-split` also checks `maxTableEntries` and charges one allocation unit per returned part.
+
+### Conversion Words
+
+| Word | Stack effect | Description |
+| --- | --- | --- |
+| `to-string` | `( value -- string )` | Converts `nil`/bool/int/float/string; other types are errors |
+| `to-int` | `( value -- int )` | Converts int/bool, integral in-range floats, or strict decimal integer strings |
+| `to-float` | `( value -- double )` | Converts float/int/bool or strict finite number strings |
+
+Conversions are strict: invalid strings, non-integral/out-of-range floats for `to-int`, unsupported types, and non-finite numbers are runtime errors.
+
 ### JSON Words
 
 The core registers these words in every runtime; no module include or filesystem

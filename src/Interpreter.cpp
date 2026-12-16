@@ -14,6 +14,7 @@
 #include "Utils.h"
 #include "WhileSyntax.h"
 #include "EzBlock.h"
+#include "EzStringStd.h"
 
 namespace {
     EzEnvironmentPtr findEnvironmentWithBinding(const EzEnvironmentPtr& env, const std::string& name) {
@@ -276,6 +277,7 @@ Interpreter::Interpreter(std::vector<Token> tokens,
 
     registerCollectionWords();
     registerMemoryWords();
+    EzStringStd::registerWords(*this);
     registerJsonWords();
     registerTypeWords();
 }
@@ -709,8 +711,6 @@ void Interpreter::registerMemoryWords() {
         st.push(StackValue{std::make_shared<EzPointer>(std::move(pointer))});
         return ControlSignal::None;
     });
-
-    // Type predicates live in registerTypeWords().
 }
 
 void Interpreter::registerTypeWords() {
@@ -815,7 +815,7 @@ const EzHostIo& Interpreter::hostIo() const {
     return m_hostIo;
 }
 
-void Interpreter::printVariant(const StackValue& value) {
+void Interpreter::printVariant(const StackValue& value) const {
     m_hostIo.tryWrite(Utils::toDisplayString(value));
 }
 

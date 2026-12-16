@@ -42,7 +42,10 @@ set(EZLANG_CORE_SOURCES
         src/EzEngine.h
         src/EzRuntime.cpp
         src/EzRuntime.h
-        src/EzBlock.h)
+        src/EzBlock.h
+        src/EzStringStd.cpp
+        src/EzStringStd.h
+)
 
 # The reusable engine. It never touches std::cout/std::cin, never reads the
 # filesystem, and never parses argv: a host supplies source text, an import
@@ -62,7 +65,8 @@ add_library(ezlang_cli STATIC
         std/StdIoHost.cpp
         std/StdIoHost.h
         std/platform_io.h
-        std/platform_io.cpp)
+        std/platform_io.cpp
+)
 target_link_libraries(ezlang_cli PUBLIC ezlang_core)
 target_compile_definitions(ezlang_cli PRIVATE EZLANG_VERSION="${PROJECT_VERSION}")
 # "std/StdIo.h" is how the CLI and the tests include the std words, so the

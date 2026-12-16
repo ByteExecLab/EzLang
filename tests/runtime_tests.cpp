@@ -1469,6 +1469,39 @@ end
                       "json-stringify: allocation budget exceeded", "JSON output allocation budget");
     }
 
+    void stringWordsHonorRuntimeLimits() {
+        EzEngine engine;
+        auto verifyFailure = [&](const std::string& source, const EzRuntimeLimits& limits,
+                                 const std::string& message, const std::string& context) {
+            const auto program = engine.compile(source, context + ".ez");
+            EzRuntime runtime = engine.createRuntime(program, limits);
+            requireError(runtime.pcallInitialize(), message, context + " interpreter");
+            requireVmLimitFailure(engine, program, limits, message, context + " VM");
+        };
+
+        verifyFailure("\"ab\" \"b\" \"ccc\" string-replace",
+                      EzRuntimeLimits{.maxStringBytes = 3},
+                      "string-replace: string size limit exceeded", "string replace size limit");
+        verifyFailure("\"ab\" \"b\" \"ccc\" string-replace",
+                      EzRuntimeLimits{.maxAllocationBudget = 3},
+                      "string-replace: allocation budget exceeded", "string replace allocation budget");
+        verifyFailure("\"a,b,c\" \",\" string-split",
+                      EzRuntimeLimits{.maxTableEntries = 2},
+                      "string-split: table entry limit exceeded", "string split table limit");
+        verifyFailure("[ \"ab\" \"cd\" ] \"\" string-join",
+                      EzRuntimeLimits{.maxStringBytes = 3},
+                      "string-join: string size limit exceeded", "string join size limit");
+        verifyFailure("42 to-string",
+                      EzRuntimeLimits{.maxAllocationBudget = 1},
+                      "to-string: allocation budget exceeded", "to-string allocation budget");
+        verifyFailure("\"abc\" to-int",
+                      EzRuntimeLimits{},
+                      "to-int: invalid integer string", "to-int invalid string");
+        verifyFailure("[ 1 ] to-string",
+                      EzRuntimeLimits{},
+                      "to-string: unsupported value type", "to-string unsupported type");
+    }
+
     void vmHonoursInstructionBudget() {
         EzEngine engine;
         const auto program = engine.compile(R"(
@@ -2504,6 +2537,7 @@ int main() {
         {"caughtThrowsLeaveRuntimeUsable", caughtThrowsLeaveRuntimeUsable},
         {"tryCatchCannotSwallowResourceFailures", tryCatchCannotSwallowResourceFailures},
         {"jsonWordsHonorRuntimeLimits", jsonWordsHonorRuntimeLimits},
+        {"stringWordsHonorRuntimeLimits", stringWordsHonorRuntimeLimits},
         {"vmHonoursInstructionBudget", vmHonoursInstructionBudget},
         {"vmHonoursCallDepth", vmHonoursCallDepth},
         {"vmHonoursStackDepth", vmHonoursStackDepth},

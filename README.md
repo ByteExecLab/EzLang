@@ -576,17 +576,25 @@ Pure script helpers live in `std/` and are loaded with an include:
 `std/std_math.ez` provides `abs`, `min`, `max`, `clamp`, `sign`, `square`,
 `cube`, `is-even`, `is-odd`, `pow`, `gcd`, `lcm`, and `factorial`.
 
-The core also provides type predicates and JSON conversion:
+The core also provides type predicates, bounded string/conversion words, and JSON conversion:
 
 ```ezlang
 1 is-int print          ; true
 [ 1 2 ] is-array print  ; true
 { "k" 1 } is-object print
 
+"hello world" 6 5 string-slice print      ; "world"
+"a,b,c" "," string-split 1 array-get print ; "b"
+[ "a" "b" ] "-" string-join print          ; "a-b"
+"  hi  " string-trim print                 ; "hi"
+"42" to-int 1 + print                      ; 43
+
 "{\"name\":\"EzLang\",\"items\":[1,2,3]}" json-parse let data
 data "name" table-get print
 data json-stringify sys-write-line ; raw JSON text (CLI host)
 ```
+
+String words are byte-oriented (0-based offsets). Conversion words are strict (`to-int`/`to-float` reject invalid strings and unsupported types).
 
 JSON arrays become integer-keyed tables; JSON objects become string-keyed tables.
 `nil`, booleans, numbers, and strings map to their corresponding JSON values.
@@ -835,7 +843,7 @@ ctest --test-dir build --output-on-failure
 | `ezlang_runtime_tests` | `EzRuntime`: protected calls, root-module context, defining-module state, imports, state hygiene, and every runtime limit on both engines |
 | `ezlang_host_io_tests` | The host boundary: silence without a sink, `EzHostIo` output and input, CLI parsing and exit codes |
 | `ezlang_error_tests` | The error contract: every phase as one `EzError`, through throwing and protected entry points, including VM and host-function failures |
-| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **64/64 agree, 0 known gaps** |
+| `ezlang_parity_tests` | Every script in `tests/` on both engines; currently **65/65 agree, 0 known gaps** |
 | `ezlang_embed_*` | The runnable examples, which double as smoke tests |
 
 Language-level tests are `.ez` scripts in `tests/` compared against their `.out`

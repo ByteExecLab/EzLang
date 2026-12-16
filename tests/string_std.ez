@@ -1,0 +1,48 @@
+; string-len (byte length)
+"hello" string-len print
+"" string-len print
+
+; string-slice
+"hello world" 6 5 string-slice print
+"hello world" -5 -1 string-slice print
+"hello" 5 0 string-slice print
+"hello" 0 -1 string-slice print
+
+; string-find / contains
+"banana" "an" string-find print
+"banana" "xyz" string-find print
+"banana" "" string-find print
+"banana" "an" string-contains print
+"banana" "xyz" string-contains print
+
+; starts/ends
+"banana" "ban" string-starts-with print
+"banana" "nan" string-starts-with print
+"banana" "ana" string-ends-with print
+"banana" "" string-ends-with print
+
+; split / join
+"a,b,,c" "," string-split array-len print
+"a,b,,c" "," string-split 3 array-get print
+[ "a" "b" "c" ] "-" string-join print
+[ "a" "b" ] "" string-join print
+[ ] "-" string-join print
+
+; replace
+"banana" "an" "X" string-replace print
+"aaaa" "aa" "b" string-replace print
+"hello" "x" "y" string-replace print
+
+; trim
+"  hi \t" string-trim print
+"" string-trim print
+
+; conversions
+42 to-string print
+true to-string print
+nil to-string print
+"42" to-int print
+true to-int 1 + print
+"3.5" to-float print
+3 to-float print
+false to-float print
