@@ -5,7 +5,8 @@
 #include <variant>
 
 bool Utils::isNumber(const StackValue& value) {
-    return std::holds_alternative<int>(value) || std::holds_alternative<double>(value);
+    return std::holds_alternative<int>(value) || std::holds_alternative<double>(value) ||
+           std::holds_alternative<bool>(value);
 }
 
 bool Utils::bothInt(const StackValue& a, const StackValue& b) {

@@ -98,6 +98,7 @@ struct Token {
      * integer value `v`.
      */
     Token(const TokenType t, int v) : type(t), value(v) {}
+    Token(const TokenType t, bool v) : type(t), value(v) {}
     /**
      * Constructs a Token using a given TokenType and a double value.
      *
@@ -126,6 +127,9 @@ struct Token {
     Token(const TokenType t, StackValue v) : type(t), value(std::move(v)) {}
 
     Token(const TokenType t, int v, const size_t line_, const size_t col_)
+        : type(t), value(v), line(line_), column(col_) {}
+
+    Token(const TokenType t, bool v, const size_t line_, const size_t col_)
         : type(t), value(v), line(line_), column(col_) {}
 
     Token(const TokenType t, double v, const size_t line_, const size_t col_)

@@ -630,6 +630,7 @@ void VM::run() {
                 chargeAllocation(count / 2, "struct literal");
 
                 EzTable object;
+                object.kind = EzTableKind::Object;
                 for (std::size_t i = 0; i < count / 2; ++i) {
                     StackValue value = m_stack.pop();
                     StackValue key = m_stack.pop();
@@ -845,7 +846,8 @@ void VM::run() {
                         const bool equal = std::get<std::string>(l_value) == std::get<std::string>(r_value);
                         result = (ins.op == OpCode::EQ) ? equal : !equal;
                     }
-                    else if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
+                    else if ((Utils::isNumber(l_value) || std::holds_alternative<bool>(l_value)) &&
+                             (Utils::isNumber(r_value) || std::holds_alternative<bool>(r_value))) {
                         const bool equal = Utils::toDouble(l_value) == Utils::toDouble(r_value);
                         result = (ins.op == OpCode::EQ) ? equal : !equal;
                     }
@@ -854,7 +856,8 @@ void VM::run() {
                                    "' operation");
                     }
                 }
-                else if (Utils::isNumber(l_value) && Utils::isNumber(r_value)) {
+                else if ((Utils::isNumber(l_value) || std::holds_alternative<bool>(l_value)) &&
+                         (Utils::isNumber(r_value) || std::holds_alternative<bool>(r_value))) {
                     const double l = Utils::toDouble(l_value);
                     const double r = Utils::toDouble(r_value);
                     switch (ins.op) {

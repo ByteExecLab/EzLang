@@ -1,0 +1,35 @@
+; Basic type predicates
+nil is-nil print
+1 is-int print
+1 is-number print
+1.5 is-float print
+1.5 is-number print
+"hi" is-string print
+true is-bool print
+
+; table / array / object kinds
+[ 1 2 ] is-table print
+[ 1 2 ] is-array print
+[ 1 2 ] is-object print
+{ "a" 1 } is-table print
+{ "a" 1 } is-object print
+{ "a" 1 } is-array print
+[] is-array print
+{} is-object print
+
+; block / arena / pointer
+quote 1 end is-block print
+arena-new let a
+a is-arena print
+a 1 alloc let p
+p is-pointer print
+p free
+a arena-free
+
+; userdata
+; (no userdata literal; covered in C++ runtime tests)
+
+; negatives
+1 is-string print
+"hi" is-int print
+nil is-int print

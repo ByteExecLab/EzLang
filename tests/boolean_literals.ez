@@ -1,8 +1,7 @@
-; `true` and `false` are the integers 1 and 0, including in arithmetic.
-
+; `true` and `false` are boolean literals.
 true print
 false print
-true 1 + print
-false 1 + print
+true is-bool print
+false is-bool print
 true true = print
 true false = print

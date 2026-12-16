@@ -24,6 +24,9 @@ The first release of the embeddable EzLang engine.
 - JSON words `json-parse`/`json-stringify` map JSON values to tables, with nesting,
   string, container, and allocation limits shared by the interpreter and VM.
 - VM-backed `EzRuntime` path (`EzExecutionBackend::VM`) with the same runtime lifecycle/API as the interpreter backend (initialize, repeated word calls, globals/modules, limits).
+- EzRuntime::checkStack(n) / Stack::checkStack(n) for Lua-style host stack-capacity checks.
+- Core type predicates: is-nil/is-bool/is-int/is-float/is-number/is-string/is-table/is-array/is-object/is-block/is-userdata/is-arena/is-pointer.
+- Boolean literals (	rue/alse) are now real bool values (consistent with JSON booleans); numeric comparisons/arithmetic still accept bools as 0/1.
 
 ### Embedding
 
@@ -40,7 +43,7 @@ The first release of the embeddable EzLang engine.
 ### VM
 
 - The bytecode VM agrees with the interpreter on every script the test suite
-  runs: **63/63 scripts, 0 recorded gaps**.
+  runs: **64/64 scripts, 0 recorded gaps**.
 - Runtime limits are enforced on the VM as well as the interpreter, including
   quoted-block calls and quote allocation.
 - Nested words, module environments, blocks-as-frames, tables, natives, quoted

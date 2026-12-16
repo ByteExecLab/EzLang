@@ -632,19 +632,15 @@ namespace {
                 break;
             }
             case TokenType::BOOL_LITERAL: {
-                // `true` and `false` are the integers 1 and 0 throughout the
-                // language. The tokenizer stores the value as an int, the
-                // interpreter pushes it unchanged, and the VM pushes the same
-                // int: a real boolean here would print `true`/`false` and would
-                // not take part in arithmetic the way the interpreter's does.
-                int value = 0;
+                bool value = false;
                 if (const auto* flag = std::get_if<bool>(&token.value)) {
-                    value = *flag ? 1 : 0;
-                } else {
-                    value = std::get<int>(token.value) != 0 ? 1 : 0;
+                    value = *flag;
+                } else if (const auto* i = std::get_if<int>(&token.value)) {
+                    value = *i != 0;
                 }
-
-                emit(Instruction(OpCode::PUSH_INT, value), tokenIndex);
+                program.constants.emplace_back(value);
+                const auto idx = static_cast<int32_t>(program.constants.size() - 1);
+                emit(Instruction(OpCode::PUSH_BOOL, 0, idx), tokenIndex);
                 break;
             }
             case TokenType::NIL_LITERAL: {

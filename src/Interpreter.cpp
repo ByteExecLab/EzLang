@@ -710,18 +710,7 @@ void Interpreter::registerMemoryWords() {
         return ControlSignal::None;
     });
 
-    // Type predicates: nil is the null pointer, so `?` is already a null test.
-    registerNativeWord("is-arena", 1, [](Interpreter& I) -> ControlSignal {
-        const StackValue value = I.stack().pop();
-        I.stack().push(std::holds_alternative<EzArenaPtr>(value) ? 1 : 0);
-        return ControlSignal::None;
-    });
-
-    registerNativeWord("is-pointer", 1, [](Interpreter& I) -> ControlSignal {
-        const StackValue value = I.stack().pop();
-        I.stack().push(std::holds_alternative<EzPointerPtr>(value) ? 1 : 0);
-        return ControlSignal::None;
-    });
+    // Type predicates live in registerTypeWords().
 }
 
 void Interpreter::registerTypeWords() {
@@ -848,7 +837,8 @@ int Interpreter::GetIntOrThrow(const StackValue &value) {
 }
 
 bool Interpreter::isNumber(const StackValue &v) {
-    return std::holds_alternative<int>(v) || std::holds_alternative<double>(v);
+    return std::holds_alternative<int>(v) || std::holds_alternative<double>(v) ||
+           std::holds_alternative<bool>(v);
 }
 
 bool Interpreter::bothInt(const StackValue &a, const StackValue &b) {
@@ -1349,6 +1339,10 @@ void Interpreter::executeLogical(const TokenType op) {
 
             if constexpr (std::is_same_v<T, double>) {
                 return val;
+            }
+
+            if constexpr (std::is_same_v<T, bool>) {
+                return val ? 1.0 : 0.0;
             }
 
             throw std::runtime_error("Expected number for comparison");

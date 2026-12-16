@@ -1204,7 +1204,7 @@ namespace {
              "arena-new let a\n"
              "a is-arena print\n"
              "a 1 alloc is-pointer print\n",
-             "0\n1\n1\n"},
+             "false\ntrue\ntrue\n"},
         };
 
         for (const auto& testCase : cases) {

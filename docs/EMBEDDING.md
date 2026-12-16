@@ -6,7 +6,7 @@ EzLang's host boundary is `EzEngine` + `EzRuntime`: compile a reusable
 `EzCompiledProgram`, create a runtime, register capabilities, initialize once,
 and call words as needed. The interpreter is the reference embedding backend;
 the VM is a one-shot execution path that currently agrees with it on all
-**63/63 scripts and 471/471 parity checks**, with no known gaps. Coverage includes
+**64/64 scripts and 471/471 parity checks**, with no known gaps. Coverage includes
 quoted blocks, `array-map`, managed arenas, and checked pointers as well as the
 core language.
 

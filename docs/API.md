@@ -1234,6 +1234,28 @@ element on the shared stack and collecting what the block leaves there. The
 callback runs under the normal call-depth and allocation checks, so a recursive
 or quote-heavy callback cannot escape the host's limits.
 
+### Type Words
+
+The core registers these predicates in every runtime:
+
+| Word | Stack effect | Description |
+| --- | --- | --- |
+| `is-nil` | `( value -- bool )` | `true` for `nil` |
+| `is-bool` | `( value -- bool )` | `true` for booleans |
+| `is-int` | `( value -- bool )` | `true` for integers |
+| `is-float` | `( value -- bool )` | `true` for floats |
+| `is-number` | `( value -- bool )` | `true` for int or float |
+| `is-string` | `( value -- bool )` | `true` for strings |
+| `is-table` | `( value -- bool )` | `true` for any table (array, object, or generic) |
+| `is-array` | `( value -- bool )` | `true` for array-kind tables |
+| `is-object` | `( value -- bool )` | `true` for object-kind tables |
+| `is-block` | `( value -- bool )` | `true` for quoted blocks |
+| `is-userdata` | `( value -- bool )` | `true` for userdata handles |
+| `is-arena` | `( value -- bool )` | `true` for arena handles |
+| `is-pointer` | `( value -- bool )` | `true` for pointer handles |
+
+`is-array` and `is-object` inspect table kind metadata (including JSON-parsed empty arrays/objects). `is-table` matches all table kinds.
+
 ### JSON Words
 
 The core registers these words in every runtime; no module include or filesystem
@@ -1412,7 +1434,7 @@ Call frames:
 `EzEngine::runInterpreted` is the semantic reference. `EzEngine::runVm`
 compiles the same tokens to bytecode and runs them as a **one-shot** execution
 path; reusable runtimes are the interpreter path. Both engines agree on every
-script in the test suite — **63/63 scripts, 471/471 checks, 0 known gaps** — and
+script in the test suite — **64/64 scripts, 471/471 checks, 0 known gaps** — and
 `ezlang_parity_tests` fails when they diverge.
 
 The VM runs literals, arithmetic (including int-only `%`), `print`, the variable
